@@ -141,6 +141,8 @@ def main():
     def login():
         tap(wait_for("Логин учебного портала", field="EditText"))
         shell("input", "text", "qa-student")
+        # The keyboard can hide the password field on a short screen.
+        back()
         tap(wait_for("Пароль учебного портала", field="EditText"))
         shell("input", "text", "offline-fixture")
         back()
