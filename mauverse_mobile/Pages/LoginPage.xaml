@@ -48,16 +48,12 @@
                                          MaximumWidthRequest="460"
                                          HorizontalOptions="Center"
                                          VerticalOptions="Center">
-                        <Image Source="images/icon.svg"
+                        <Image Source="{AppThemeBinding Light=icon.png, Dark=mau_login_logo_dark.png}"
                                HeightRequest="104"
                                MaximumWidthRequest="280"
                                HorizontalOptions="Start"
                                AutomationProperties.IsInAccessibleTree="False"
-                               Aspect="AspectFit">
-                            <Image.Behaviors>
-                                <toolkit:IconTintColorBehavior TintColor="{DynamicResource Primary}" />
-                            </Image.Behaviors>
-                        </Image>
+                               Aspect="AspectFit" />
 
                         <BoxView Margin="0,28,0,20"
                                  HeightRequest="4"
