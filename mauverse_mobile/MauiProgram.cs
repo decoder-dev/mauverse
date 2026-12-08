@@ -71,7 +71,11 @@ public static class MauiProgram
         builder.Services.AddSingleton<IAppNavigationService, AppNavigationService>();
         builder.Services.AddDbContext<DbConnect>(ServiceLifetime.Transient);
 
+#if MAUVERSE_QA_FIXTURE
+        builder.Services.AddSingleton<IAPIService, AndroidQaApi>();
+#else
         builder.Services.AddSingleton<IAPIService, APIService>();
+#endif
         builder.Services.AddSingleton<IUserRequests, UserRequests>();
         builder.Services.AddSingleton<IScheduleRequests, ScheduleRequests>();
         builder.Services.AddSingleton<IDebtRequests, DebtRequests>();

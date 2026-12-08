@@ -28,6 +28,12 @@
     <TargetPlatformMinVersion Condition="$([MSBuild]::GetTargetPlatformIdentifier('$(TargetFramework)')) == 'windows'">10.0.17763.0</TargetPlatformMinVersion>
   </PropertyGroup>
 
+  <PropertyGroup Condition="'$(MauverseQaFixture)' == 'true'">
+    <ApplicationId>com.pmi4freal.mauverse3.qa</ApplicationId>
+    <ApplicationTitle>MAUverse QA</ApplicationTitle>
+    <DefineConstants>$(DefineConstants);MAUVERSE_QA_FIXTURE</DefineConstants>
+  </PropertyGroup>
+
   <ItemGroup>
     <AssemblyAttribute Include="System.Reflection.AssemblyMetadataAttribute">
       <_Parameter1>MauverseApiBaseUrl</_Parameter1>

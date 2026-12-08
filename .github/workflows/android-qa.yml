@@ -1,0 +1,77 @@
+name: Mauverse Android emulator QA
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+
+jobs:
+  fixture:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@a98b56852c35b8e3190ac28c8c2271da59106c68
+        with:
+          global-json-file: mauverse_mobile/global.json
+      - uses: actions/setup-java@b843ebf9b913146b38da2eaa7aeddf76074ae1ad
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Build isolated QA app for x86_64
+        working-directory: mauverse_mobile
+        run: |
+          dotnet workload install maui-android --skip-manifest-update
+          dotnet build mau.csproj -c Release -f net10.0-android -r android-x64 \
+            -p:MauverseQaFixture=true -p:AndroidPackageFormats=apk -p:RunAOTCompilation=false \
+            --warnaserror -m:1
+          mkdir -p ../qa-build
+          apk=$(find bin/Release/net10.0-android -name 'com.pmi4freal.mauverse3.qa-Signed.apk' -print -quit)
+          test -n "$apk"
+          cp "$apk" ../qa-build/mauverse-qa.apk
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: mauverse-emulator-fixture
+          path: qa-build/mauverse-qa.apk
+          if-no-files-found: error
+          retention-days: 3
+  screens:
+    needs: fixture
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - api: 34
+            theme: light
+          - api: 36
+            theme: dark
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: mauverse-emulator-fixture
+          path: qa-build
+      - name: Allow emulator acceleration
+        run: sudo setfacl -m "u:$(id -un):rw" /dev/kvm
+      - name: Open the app screens and capture evidence
+        uses: ReactiveCircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d
+        with:
+          api-level: ${{ matrix.api }}
+          target: google_apis
+          arch: x86_64
+          profile: pixel_2
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader -no-snapshot -noaudio -no-boot-anim -camera-back none -memory 3072
+          script: python3 tools/android_screen_qa.py qa-build/mauverse-qa.apk ${{ matrix.theme }} qa-results
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always()
+        with:
+          name: mauverse-screens-api${{ matrix.api }}-${{ matrix.theme }}
+          path: qa-results/
+          if-no-files-found: warn
+          retention-days: 14
