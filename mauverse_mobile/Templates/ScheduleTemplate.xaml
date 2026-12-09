@@ -2,14 +2,12 @@
 <ResourceDictionary xmlns="http://schemas.microsoft.com/dotnet/2021/maui"
              xmlns:x="http://schemas.microsoft.com/winfx/2009/xaml"
              xmlns:viewmodel="clr-namespace:mau.ViewModel"
-             xmlns:converters="clr-namespace:mau.Utils.Converters"
              xmlns:fonts="clr-namespace:mau.Resources.Fonts"
              xmlns:dto="clr-namespace:mau.DTOModels"
              xmlns:models="clr-namespace:mau.Models"
              xmlns:controls="clr-namespace:mau.Controls"
              xmlns:utils="clr-namespace:mau.Utils"
              x:Class="mau.Templates.ScheduleTemplate">
-    <converters:MenuPopupConverter x:Key="MenuParametersConverter" />
     <DataTemplate x:Key="ScheduleDataTemplate" x:DataType="models:Schedule">
         <Grid Margin="{x:Static utils:LayoutMetrics.ListItemBottomMargin}"
               ColumnDefinitions="56,*"
@@ -67,48 +65,27 @@
                                    FontFamily="MontserratSemiBold"
                                    FontSize="12" />
                             <Border.GestureRecognizers>
-                                <TapGestureRecognizer Command="{Binding Path=ShowNote, Source={RelativeSource AncestorType={x:Type viewmodel:Schedules.BaseScheduleViewModel}}, x:DataType={x:Type viewmodel:Schedules.BaseScheduleViewModel}}">
-                                    <TapGestureRecognizer.CommandParameter>
-                                        <MultiBinding Converter="{StaticResource MenuParametersConverter}">
-                                            <MultiBinding.Bindings>
-                                                <Binding Source="{x:Reference MenuButton}" />
-                                                <Binding Path="ExternalId" />
-                                            </MultiBinding.Bindings>
-                                        </MultiBinding>
-                                    </TapGestureRecognizer.CommandParameter>
-                                </TapGestureRecognizer>
+                                <TapGestureRecognizer Command="{Binding Path=ShowNote, Source={RelativeSource AncestorType={x:Type viewmodel:Schedules.BaseScheduleViewModel}}, x:DataType={x:Type viewmodel:Schedules.BaseScheduleViewModel}}"
+                                                      CommandParameter="{Binding .}" />
                             </Border.GestureRecognizers>
                         </Border>
                     </VerticalStackLayout>
 
-                    <Border Grid.Column="2"
-                            x:Name="MenuButton"
+                    <Button Grid.Column="2"
                             WidthRequest="48"
                             HeightRequest="48"
                             Padding="0"
                             Margin="2"
                             BackgroundColor="Transparent"
+                            BorderWidth="0"
+                            FontFamily="{x:Static fonts:FluentUI.FontFamily}"
+                            FontSize="24"
+                            Text="{x:Static fonts:FluentUI.more_horizontal_24_regular}"
+                            TextColor="{DynamicResource Primary}"
                             SemanticProperties.Description="Действия с занятием"
-                            VerticalOptions="Center">
-                        <Label Text="{x:Static fonts:FluentUI.more_horizontal_24_regular}"
-                               FontFamily="{x:Static fonts:FluentUI.FontFamily}"
-                               FontSize="24"
-                               TextColor="{DynamicResource Primary}"
-                               HorizontalTextAlignment="Center"
-                               VerticalTextAlignment="Center" />
-                        <Border.GestureRecognizers>
-                            <TapGestureRecognizer Command="{Binding Path=ShowMenu, Source={RelativeSource AncestorType={x:Type viewmodel:Schedules.BaseScheduleViewModel}}, x:DataType={x:Type viewmodel:Schedules.BaseScheduleViewModel}}">
-                                <TapGestureRecognizer.CommandParameter>
-                                    <MultiBinding Converter="{StaticResource MenuParametersConverter}">
-                                        <MultiBinding.Bindings>
-                                            <Binding Source="{x:Reference MenuButton}" />
-                                            <Binding Path="ExternalId" />
-                                        </MultiBinding.Bindings>
-                                    </MultiBinding>
-                                </TapGestureRecognizer.CommandParameter>
-                            </TapGestureRecognizer>
-                        </Border.GestureRecognizers>
-                    </Border>
+                            VerticalOptions="Center"
+                            Command="{Binding Path=ShowMenu, Source={RelativeSource AncestorType={x:Type viewmodel:Schedules.BaseScheduleViewModel}}, x:DataType={x:Type viewmodel:Schedules.BaseScheduleViewModel}}"
+                            CommandParameter="{Binding .}" />
                 </Grid>
             </Border>
         </Grid>

@@ -44,8 +44,8 @@ namespace mau.ViewModel.Schedules
             _scheduleRequests = scheduleRequests;
             _context = context;
             _navigation = navigation;
-            ShowMenu = new AsyncRelayCommand<ButtonParameters?>(ShowMenuAsync);
-            ShowNote = new AsyncRelayCommand<ButtonParameters?>(ShowNotePopupAsync);
+            ShowMenu = new AsyncRelayCommand<Schedule?>(ShowMenuAsync);
+            ShowNote = new AsyncRelayCommand<Schedule?>(ShowNotePopupAsync);
         }
 
         public static List<ScheduleNote> ScheduleList
@@ -62,17 +62,17 @@ namespace mau.ViewModel.Schedules
         public static List<string> Teachers { get; set; } = [];
         public static List<Room> Rooms { get; set; } = [];
 
-        public IAsyncRelayCommand<ButtonParameters?> ShowMenu { get; }
-        public IAsyncRelayCommand<ButtonParameters?> ShowNote { get; }
+        public IAsyncRelayCommand<Schedule?> ShowMenu { get; }
+        public IAsyncRelayCommand<Schedule?> ShowNote { get; }
 
-        async Task ShowMenuAsync(ButtonParameters? obj)
+        async Task ShowMenuAsync(Schedule? schedule)
         {
-            if (obj is null)
+            if (schedule is null)
                 return;
 
             try
             {
-                var popup = new MenuPopup(_context, obj.Id, _navigation);
+                var popup = new MenuPopup(_context, schedule.ExternalId, _navigation);
                 await Shell.Current.CurrentPage.ShowPopupAsync(popup);
             }
             catch (Exception ex)
@@ -82,14 +82,14 @@ namespace mau.ViewModel.Schedules
             }
         }
 
-        async Task ShowNotePopupAsync(ButtonParameters? obj)
+        async Task ShowNotePopupAsync(Schedule? schedule)
         {
-            if (obj is null)
+            if (schedule is null)
                 return;
 
             try
             {
-                var popup = new NotePopup(_context, obj.Id, _navigation, isPreview: true);
+                var popup = new NotePopup(_context, schedule.ExternalId, _navigation, isPreview: true);
                 await Shell.Current.CurrentPage.ShowPopupAsync(popup);
             }
             catch (Exception ex)

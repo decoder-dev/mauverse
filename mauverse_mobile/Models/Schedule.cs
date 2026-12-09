@@ -2,12 +2,6 @@ using System.ComponentModel.DataAnnotations.Schema;
 
 namespace mau.Models;
 
-public sealed class ButtonParameters
-{
-    public Border Button { get; init; } = null!;
-    public int Id { get; init; }
-}
-
 public class Schedule
 {
     public int Id { get; set; }

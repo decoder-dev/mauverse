@@ -161,6 +161,12 @@ def main():
             tap_scrolling(detail[0])
             wait_for(detail[1])
 
+    def schedule_note():
+        tab("Расписание", "Две недели занятий и личные заметки")
+        tap_scrolling("Действия с занятием")
+        tap(wait_for("Создать заметку"))
+        wait_for("Название заметки")
+
     def news_detail():
         tab("Новости", "События и объявления университета")
         tap_scrolling("Тестовая новость QA")
@@ -180,6 +186,7 @@ def main():
         check("home", login)
         if results[-1]["passed"]:
             check("schedule", lambda: tab("Расписание", "Две недели занятий и личные заметки"))
+            check("schedule-note", schedule_note)
             check("services", lambda: tab("Сервисы", "Учебные сервисы и разделы сайта МАУ"))
             check("news", lambda: tab("Новости", "События и объявления университета"))
             check("news-detail", news_detail)
