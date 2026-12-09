@@ -23,7 +23,7 @@ SERVICES = (
     ("phones", "Подразделения и телефоны", "Телефоны"),
     ("contacts", "Контакты и реквизиты", "Контакты и реквизиты"),
     ("events", "Календарь событий", "Календарь событий"),
-    ("webview", "ЭИОС", "mauniver.ru"),
+    ("webview", "ЭИОС", "eios.mauniver.ru"),
 )
 
 
@@ -156,7 +156,7 @@ def main():
     def service(label, marker, detail=None):
         open_tab("Сервисы")
         tap_scrolling(label)
-        wait_for(marker)
+        wait_for(marker, contains=marker == "eios.mauniver.ru")
         if detail:
             tap_scrolling(detail[0])
             wait_for(detail[1])

@@ -22,8 +22,8 @@
                 </VerticalStackLayout>
             </CollectionView.Header>
             <CollectionView.Footer>
-                <BoxView HeightRequest="{x:Static utils:LayoutMetrics.PageBottomTabClearance}"
-                         Color="Transparent" />
+                <Grid HeightRequest="{x:Static utils:LayoutMetrics.PageBottomTabClearance}"
+                         InputTransparent="True" />
             </CollectionView.Footer>
             <CollectionView.ItemTemplate>
                 <DataTemplate x:DataType="viewmodel:ServiceRow">
