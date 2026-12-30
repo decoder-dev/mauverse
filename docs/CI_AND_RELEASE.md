@@ -97,3 +97,17 @@ UID/GID `10001`. `/health` is the container liveness check; the orchestrator
 should use `/ready` for database readiness. Deployment must still configure TLS
 termination, Moodle/mail monitoring, redacted centralized logs, resource limits,
 alerts, and edge rate limiting before traffic promotion.
+
+## Android API CA rotation
+
+On 2026-12-30 the verified runner handshake to `app.mauniver.ru` (CI run
+[52806355783](https://github.com/decoder-dev/mauverse/actions/runs/52806355783), Android job)
+returned the current RSA chain `*.mauniver.ru → YR2 → Root YR (cross-signed) → ISRG Root X1`.
+The observed YR2 SHA-256 `238B85A0099C65B970477D5724F1A1D475CE5058CFFE4EFA8733899BDB863C47`
+and cross-signed Root YR SHA-256 `072639D0B140D5BFFAE16AD9C3F6CC6086040621F51EE61A6D46A8915C07CF76`
+matched the official [Let's Encrypt CA downloads](https://letsencrypt.org/certificates/).
+The YR2 intermediate expires on 2028-09-02. The Android domain-only trust
+configuration retains the system store and existing ISRG Root X1, replacing
+only the obsolete R13 compatibility intermediate. The cross-signed root is
+a test fixture, not an additional app trust anchor. The 90-day rotation gate
+and the HTTPS-only exact-domain restrictions remain enforced.

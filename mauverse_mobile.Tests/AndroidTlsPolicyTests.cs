@@ -10,7 +10,7 @@ public sealed class AndroidTlsPolicyTests
 {
     [Theory]
     [InlineData("isrg_root_x1.pem", "96BCEC06264976F37460779ACF28C5A7CFE8A3C0AAE11A8FFCEE05C0BDDF08C6")]
-    [InlineData("lets_encrypt_r13.pem", "D3B128216A843F8EF1321501F5DF52A5DF52939EE2C19297712CD3DE4D419354")]
+    [InlineData("lets_encrypt_yr2.pem", "238B85A0099C65B970477D5724F1A1D475CE5058CFFE4EFA8733899BDB863C47")]
     public void BundledTrustAnchorsMatchApprovedCertificates(string fileName, string fingerprint)
     {
         using var certificate = LoadCertificate(fileName);
@@ -19,13 +19,33 @@ public sealed class AndroidTlsPolicyTests
     }
 
     [Fact]
-    public void R13CompatibilityAnchorHasRotationBudget()
+    public void YR2CompatibilityAnchorHasRotationBudget()
     {
-        using var certificate = LoadCertificate("lets_encrypt_r13.pem");
+        using var certificate = LoadCertificate("lets_encrypt_yr2.pem");
 
         Assert.True(
             certificate.NotAfter.ToUniversalTime() > DateTime.UtcNow.AddDays(90),
-            "Rotate or remove the R13 compatibility anchor at least 90 days before expiry.");
+            "Rotate or remove the YR2 compatibility anchor at least 90 days before expiry.");
+    }
+
+    [Fact]
+    public void YR2ChainsToExistingIsrgRootX1()
+    {
+        using var root = LoadCertificate("isrg_root_x1.pem");
+        using var crossSignedRoot = LoadCertificate("root_yr_by_x1.pem");
+        using var intermediate = LoadCertificate("lets_encrypt_yr2.pem");
+        using var chain = new X509Chain();
+        Assert.Equal("072639D0B140D5BFFAE16AD9C3F6CC6086040621F51EE61A6D46A8915C07CF76",
+            crossSignedRoot.GetCertHashString(HashAlgorithmName.SHA256));
+        chain.ChainPolicy.TrustMode = X509ChainTrustMode.CustomRootTrust;
+        chain.ChainPolicy.CustomTrustStore.Add(root);
+        chain.ChainPolicy.ExtraStore.Add(crossSignedRoot);
+        // Offline fixture only: Android's real HTTPS validation is unchanged.
+        chain.ChainPolicy.RevocationMode = X509RevocationMode.NoCheck;
+        chain.ChainPolicy.DisableCertificateDownloads = true;
+        Assert.True(chain.Build(intermediate));
+        Assert.Equal(3, chain.ChainElements.Count);
+        Assert.Equal(root.Thumbprint, chain.ChainElements[2].Certificate.Thumbprint);
     }
 
     [Fact]
@@ -43,7 +63,7 @@ public sealed class AndroidTlsPolicyTests
         Assert.Equal("app.mauniver.ru", domain.Value);
         Assert.Equal("false", (string?)domain.Attribute("includeSubdomains"));
         Assert.Equal(
-            new HashSet<string?> { "system", "@raw/isrg_root_x1", "@raw/lets_encrypt_r13" },
+            new HashSet<string?> { "system", "@raw/isrg_root_x1", "@raw/lets_encrypt_yr2" },
             trustSources);
     }
 
