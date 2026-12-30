@@ -96,19 +96,22 @@ def open_tab(label):
     raise RuntimeError(f"Could not return to tab {label}")
 
 
-def tap_scrolling(label):
+def find_scrolling(label):
     for attempt in range(12):
         root = dump()
         node = choose(root, label)
         if node is not None:
-            tap(node)
-            return
+            return node
         _, _, width, height = bounds(next(root.iter("node")))
         start, end = (0.72, 0.30) if attempt < 6 else (0.30, 0.72)
         shell("input", "swipe", str(width // 2), str(int(height * start)),
               str(width // 2), str(int(height * end)), "350")
         time.sleep(0.35)
     raise RuntimeError(f"Could not scroll to {label}")
+
+
+def tap_scrolling(label):
+    tap(find_scrolling(label))
 
 
 def main():
@@ -147,6 +150,7 @@ def main():
         shell("input", "text", "offline-fixture")
         back()
         tap(wait_for("Войти"))
+        tap(wait_for("ПГ 1", seconds=40))
         wait_for("Быстрый доступ", seconds=40)
 
     def tab(label, marker):
@@ -160,6 +164,18 @@ def main():
         if detail:
             tap_scrolling(detail[0])
             wait_for(detail[1])
+
+    def whole_group_schedule():
+        tab("Расписание", "Две недели занятий и личные заметки")
+        tap(wait_for("Показать"))
+        tap(wait_for("Вся группа"))
+        tap(wait_for("Скрыть"))
+        find_scrolling("Лабораторная QA 1")
+        find_scrolling("Лабораторная QA 2")
+        tap_scrolling("Показать")
+        tap(wait_for("ПГ 1"))
+        tap(wait_for("Скрыть"))
+        find_scrolling("Лабораторная QA 1")
 
     def schedule_note():
         tab("Расписание", "Две недели занятий и личные заметки")
@@ -193,6 +209,7 @@ def main():
         check("home", login)
         if results[-1]["passed"]:
             check("schedule", lambda: tab("Расписание", "Две недели занятий и личные заметки"))
+            check("schedule-whole-group", whole_group_schedule)
             check("schedule-note", schedule_note)
             check("services", lambda: tab("Сервисы", "Учебные сервисы и разделы сайта МАУ"))
             check("news", lambda: tab("Новости", "События и объявления университета"))

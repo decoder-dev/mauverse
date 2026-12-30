@@ -31,24 +31,17 @@ internal sealed class AndroidQaApi : IAPIService
                 Speciality = "Тестовая специальность",
                 Token = "offline-fixture"
             },
-            "/get_subgroups" => new SubGroupDTO(),
-            "/get_user_info" => EmptyJson(),
-            "/get_schedule" => new ScheduleDTO
+            "/get_subgroups" => new SubGroupDTO
             {
-                Schedules =
+                GroupId = "901",
+                SubGroups =
                 [
-                    new Schedule
-                    {
-                        Name = "Практика QA",
-                        Teacher = "Преподаватель QA",
-                        Room = "101",
-                        StartTime = "10:00",
-                        EndTime = "11:30",
-                        Date = DateTime.Today,
-                        ExternalId = 901
-                    }
+                    new SubGroup { GroupId = "901-a", Name = "ПГ 1" },
+                    new SubGroup { GroupId = "901-b", Name = "ПГ 2" }
                 ]
             },
+            "/get_user_info" => EmptyJson(),
+            "/get_schedule" => ScheduleFixture(data),
             "/news" when endpoint == $"/news?news_type={(int)RssData.Events}" =>
                 Interlocked.Increment(ref _informationFeedRequests) == 1
                     ? throw new HttpRequestException("Temporary QA feed outage")
@@ -79,6 +72,36 @@ internal sealed class AndroidQaApi : IAPIService
 
     public void SetHttpHeaders(string username, string token) { }
     public void RemoveHttpHeaders() { }
+
+    private static ScheduleDTO ScheduleFixture(object? data)
+    {
+        var date = DateTime.Today;
+        if (date.DayOfWeek == DayOfWeek.Sunday)
+            date = date.AddDays(-6);
+        var schedules = new List<Schedule>
+        {
+            CreateLesson("Практика QA", 901, "10:00", "11:30", date)
+        };
+        var subgroup = (data as Dictionary<string, string>)?.GetValueOrDefault("subgroup_id");
+        if (subgroup == "901-a")
+            schedules.Add(CreateLesson("Лабораторная QA 1", 902, "12:00", "13:30", date));
+        else if (subgroup == "901-b")
+            schedules.Add(CreateLesson("Лабораторная QA 2", 903, "12:00", "13:30", date));
+        return new ScheduleDTO { Schedules = schedules };
+    }
+
+    private static Schedule CreateLesson(
+        string name, int id, string start, string end, DateTime date) =>
+        new()
+        {
+            Name = name,
+            Teacher = "Преподаватель QA",
+            Room = "101",
+            StartTime = start,
+            EndTime = end,
+            Date = date,
+            ExternalId = id
+        };
 
     private static JsonElement EmptyJson()
     {

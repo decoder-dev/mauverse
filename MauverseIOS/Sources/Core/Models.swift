@@ -333,16 +333,81 @@ struct GroupDTO: Codable, Identifiable, Hashable {
     var title: String { groupName ?? name ?? "Группа" }
 }
 
+/// The gateway exposes 1C UIDs as strings, not numeric schedule IDs.
 struct SubGroupItem: Codable, Identifiable, Hashable {
-    var groupId: Int?
-    var name: String?
-    var id: String { "\(groupId ?? 0)-\(name ?? "")" }
+    let groupId: String
+    let name: String
+    var id: String { groupId }
+
+    enum CodingKeys: String, CodingKey {
+        case groupId = "groupid"
+        case name
+    }
 }
 
 struct SubGroupDTO: Codable {
-    var groupId: Int?
-    var speciality: String?
-    var subGroups: [SubGroupItem]?
+    let groupId: String?
+    let speciality: String?
+    let subGroups: [SubGroupItem]?
+    let error: String?
+
+    enum CodingKeys: String, CodingKey {
+        case groupId = "groupid"
+        case speciality
+        case subGroups = "subgroups"
+        case error
+    }
+
+    /// Do not mistake an unknown group or malformed response for no subgroups.
+    func validatedSubgroups(mainUID: String) -> [SubGroupItem]? {
+        guard ScheduleTimeline.text(error) == nil,
+              let groupId = ScheduleTimeline.text(groupId),
+              groupId.caseInsensitiveCompare(mainUID) == .orderedSame,
+              let subGroups else { return nil }
+        var seen = Set<String>()
+        var result: [SubGroupItem] = []
+        for subgroup in subGroups {
+            guard let uid = ScheduleTimeline.text(subgroup.groupId),
+                  let name = ScheduleTimeline.text(subgroup.name),
+                  uid.caseInsensitiveCompare(mainUID) != .orderedSame else { return nil }
+            if seen.insert(uid.lowercased()).inserted {
+                result.append(SubGroupItem(groupId: uid, name: name))
+            }
+        }
+        return result.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+    }
+}
+
+/// The authenticated gateway returns the original schedule row ID and lowercase keys.
+struct GatewayScheduleResponse: Decodable {
+    let schedules: [GatewayScheduleItem]?
+    let error: String?
+}
+
+struct GatewayScheduleItem: Decodable {
+    let item: ScheduleItem
+
+    private enum CodingKeys: String, CodingKey {
+        case name, teacher, room, date
+        case pairType = "pairtype"
+        case startTime = "starttime"
+        case endTime = "endtime"
+        case externalId = "externalid"
+    }
+
+    init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        item = ScheduleItem(
+            name: try values.decodeIfPresent(String.self, forKey: .name),
+            teacher: try values.decodeIfPresent(String.self, forKey: .teacher),
+            room: try values.decodeIfPresent(String.self, forKey: .room),
+            pairType: try values.decodeIfPresent(String.self, forKey: .pairType),
+            startTime: try values.decodeIfPresent(String.self, forKey: .startTime),
+            endTime: try values.decodeIfPresent(String.self, forKey: .endTime),
+            date: try values.decodeIfPresent(String.self, forKey: .date),
+            externalId: values.decodeLossyStringIfPresent(forKey: .externalId)
+        )
+    }
 }
 
 struct Department: Decodable, Identifiable, Hashable {

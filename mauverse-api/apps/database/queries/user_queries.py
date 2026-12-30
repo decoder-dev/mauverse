@@ -49,32 +49,38 @@ def get_group_id(group_name: str) -> dict[str, Any]:
 
 
 def get_subgroups(group_name: str) -> dict[str, Any]:
-    result = {}
     normalized = group_name.strip().upper()
     if not normalized:
         return {"error": "Не указана группа", "subgroups": []}
 
+    # A hyphenated name prefix is not a group relationship. Use the actual
+    # parent UID so similarly named groups cannot contribute their lessons.
     group_query = """
-                SELECT UID, groups.group, speciality, UID_mg
-                FROM 1c.groups
-                WHERE groups.group = %s OR groups.group LIKE %s
-                ORDER BY maingroup_id ASC;
+                SELECT g.UID, g.`group`, g.speciality, g.UID_mg
+                FROM `1c`.`groups` AS g
+                WHERE g.`group` = %s OR g.UID_mg IN (
+                    SELECT parent.UID FROM `1c`.`groups` AS parent
+                    WHERE parent.`group` = %s
+                )
+                ORDER BY g.maingroup_id ASC, g.`group` ASC, g.UID ASC;
             """
 
-    group_info = execute_query(
-        schedule_db_connect,
-        group_query,
-        (normalized, f"{normalized}-%"),
-    )
+    group_info = execute_query(schedule_db_connect, group_query, (normalized, normalized))
+    parents = [row for row in group_info if row[1].strip().upper() == normalized]
+    if len(parents) != 1 or not parents[0][0]:
+        return {"error": "Группа не найдена", "subgroups": []}
 
-    if len(group_info) > 0:
-        result["groupid"] = group_info[0][0]
-        result["speciality"] = group_info[0][2]
+    parent = parents[0]
+    parent_uid = str(parent[0]).casefold()
+    subgroups = []
+    seen = {parent_uid}
+    for child in group_info:
+        if not child[0] or not child[3] or str(child[3]).casefold() != parent_uid:
+            continue
+        child_uid = str(child[0]).casefold()
+        if child_uid in seen:
+            continue
+        seen.add(child_uid)
+        subgroups.append({"groupid": child[0], "name": child[1]})
 
-    result["subgroups"] = []
-
-    if len(group_info) > 1:
-        for group in group_info:
-            if group[3] != "":
-                result["subgroups"].append({"groupid": group[0], "name": group[1]})
-    return result
+    return {"groupid": parent[0], "speciality": parent[2], "subgroups": subgroups}

@@ -21,6 +21,22 @@
   <ItemGroup>
     <Compile Include="..\mauverse_mobile\DTOModels\BaseDTO.cs"
              Link="Production\BaseDTO.cs" />
+    <Compile Include="..\mauverse_mobile\DTOModels\ScheduleDTO.cs"
+             Link="Production\ScheduleDTO.cs" />
+    <Compile Include="..\mauverse_mobile\Models\Schedule.cs"
+             Link="Production\Schedule.cs" />
+    <Compile Include="..\mauverse_mobile\Models\SubGroup.cs"
+             Link="Production\SubGroup.cs" />
+    <Compile Include="..\mauverse_mobile\Models\ScheduleGroupOption.cs"
+             Link="Production\ScheduleGroupOption.cs" />
+    <Compile Include="..\mauverse_mobile\Utils\API\Interaface\IScheduleRequests.cs"
+             Link="Production\IScheduleRequests.cs" />
+    <Compile Include="..\mauverse_mobile\Utils\API\ScheduleRequests.cs"
+             Link="Production\ScheduleRequests.cs" />
+    <Compile Include="..\mauverse_mobile\Utils\Services\Interface\IAPIService.cs"
+             Link="Production\IAPIService.cs" />
+    <Compile Include="..\mauverse_mobile\Utils\Services\GroupScheduleFilter.cs"
+             Link="Production\GroupScheduleFilter.cs" />
     <Compile Include="..\mauverse_mobile\DTOModels\RssDTO.cs"
              Link="Production\RssDTO.cs" />
     <Compile Include="..\mauverse_mobile\Utils\RssData.cs"

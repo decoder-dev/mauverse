@@ -159,7 +159,122 @@ final class ScheduleTests: XCTestCase {
         XCTAssertEqual(starts, ["2026-03-08", "2026-03-09"])
         XCTAssertEqual(ScheduleTimeline.key(for: model.selectedDate), "2026-03-09")
     }
+
+    func testGatewaySubgroupUIDsAndScheduleRowsDecode() throws {
+        let data = Data(#"{"groupid":"uid-main","subgroups":[{"groupid":"uid-sub","name":"ИС-21-1"},{"groupid":"uid-sub","name":"ИС-21-1"}]}"#.utf8)
+        let catalog = try JSONDecoder().decode(SubGroupDTO.self, from: data)
+        XCTAssertEqual(catalog.validatedSubgroups(mainUID: "uid-main"), [SubGroupItem(groupId: "uid-sub", name: "ИС-21-1")])
+        XCTAssertNil(catalog.validatedSubgroups(mainUID: "wrong-group"))
+        let missing = try JSONDecoder().decode(SubGroupDTO.self, from: Data(#"{"subgroups":[]}"#.utf8))
+        XCTAssertNil(missing.validatedSubgroups(mainUID: "uid-main"))
+        let leaf = try JSONDecoder().decode(SubGroupDTO.self, from: Data(#"{"groupid":"uid-main","subgroups":[]}"#.utf8))
+        XCTAssertEqual(leaf.validatedSubgroups(mainUID: "uid-main"), [])
+
+        let schedule = Data(#"{"schedules":[{"name":"Физика","teacher":"Иванов","room":"100","pairtype":"лаб.","starttime":"09:00","endtime":"10:35","date":"2026-03-08","externalid":123},{"externalid":"124"}]}"#.utf8)
+        let decoder = JSONDecoder()
+        decoder.keyDecodingStrategy = .convertFromSnakeCase // match APIClient's decoder
+        let rows = try XCTUnwrap(decoder.decode(GatewayScheduleResponse.self, from: schedule).schedules)
+        XCTAssertEqual(rows.map(\.item.externalId), ["123", "124"])
+        XCTAssertEqual(rows[0].item.startTime, "09:00")
+        XCTAssertEqual(rows[0].item.pairType, "лаб.")
+    }
+
+    @MainActor
+    func testWholeGroupIsUnionAndSubgroupsRetainSharedLessons() async {
+        let common = ScheduleItem(id: 1, name: "Лекция", teacher: "Иванов", room: "100", startTime: "09:00", date: "2026-03-08")
+        let first = ScheduleItem(id: 2, name: "Лабораторная", teacher: "Петров", room: "200", startTime: "10:45", date: "2026-03-08")
+        // Same slot and discipline, different teachers and rooms: never collapse these.
+        let second = ScheduleItem(id: 3, name: "Лабораторная", teacher: "Сидоров", room: "300", startTime: "10:45", date: "2026-03-08")
+        var calls: [String] = []
+        let model = ScheduleViewModel(now: { self.now }, findGroup: { _ in nil }, fetchSchedule: { _, _, _ in
+            XCTFail("A catalog with subgroups must use the complete gateway schedules")
+            return []
+        }, fetchSubgroups: { name, uid, user in
+            XCTAssertEqual(name, "ИС-21"); XCTAssertEqual(uid, "main"); XCTAssertEqual(user?.username, "student")
+            return [SubGroupItem(groupId: "sub1", name: "ИС-21-1"), SubGroupItem(groupId: "sub2", name: "ИС-21-2")]
+        }, fetchSubgroupSchedule: { main, sub, start, end, _ in
+            XCTAssertEqual(main, "main"); XCTAssertEqual(start, "2026-03-08"); XCTAssertEqual(end, "2026-03-21")
+            calls.append(sub)
+            return sub == "sub1" ? [common, common, first] : [common, second]
+        })
+        let user = UserDTO(username: "student", scheduleGroupUID: "main", groupName: "ИС-21")
+        _ = await model.load(user: user, force: false)
+        XCTAssertEqual(calls, ["sub1", "sub2"])
+        XCTAssertNil(model.selectedSubgroup)
+        XCTAssertNil(model.subgroupWarning)
+        XCTAssertEqual(model.items(for: model.selectedDate), [common, first, second])
+        XCTAssertEqual(model.availableRooms, ["100", "200", "300"])
+        model.selectRoom("300")
+        model.selectSubgroup("sub1")
+        XCTAssertNil(model.selectedRoom)
+        XCTAssertEqual(model.items(for: model.selectedDate), [common, first])
+        XCTAssertEqual(model.availableTeachers, ["Иванов", "Петров"])
+        model.selectTeacher("Петров")
+        model.selectSubgroup(nil)
+        XCTAssertEqual(model.items(for: model.selectedDate), [first])
+        model.selectTeacher(nil)
+        XCTAssertEqual(model.items(for: model.selectedDate), [common, first, second])
+        model.selectSubgroup("missing")
+        XCTAssertNil(model.selectedSubgroup)
+        XCTAssertEqual(calls, ["sub1", "sub2"], "Scope toggles must not cause network requests")
+    }
+
+    @MainActor
+    func testProfileSubgroupIsInitialSelectionButRefreshKeepsExplicitWholeGroup() async {
+        let model = ScheduleViewModel(now: { self.now }, findGroup: { _ in nil }, fetchSchedule: { _, _, _ in [] }, fetchSubgroups: { _, _, _ in
+            [SubGroupItem(groupId: "s1", name: "1"), SubGroupItem(groupId: "s2", name: "2")]
+        }, fetchSubgroupSchedule: { _, sub, _, _, _ in [ScheduleItem(id: sub == "s1" ? 1 : 2, date: "2026-03-08")] })
+        let user = UserDTO(subGroupId: "S2", scheduleGroupUID: "main", groupName: "ИС-21")
+        _ = await model.load(user: user, force: false)
+        XCTAssertEqual(model.selectedSubgroup, "s2")
+        XCTAssertEqual(model.items(for: model.selectedDate).compactMap(\.id), [2])
+        model.selectSubgroup(nil)
+        _ = await model.load(user: user, force: true)
+        XCTAssertNil(model.selectedSubgroup)
+        XCTAssertEqual(model.items(for: model.selectedDate).compactMap(\.id), [1, 2])
+    }
+
+    @MainActor
+    func testPartialSubgroupFailureDoesNotMasqueradeAsWholeGroup() async {
+        let parent = ScheduleItem(id: 1, date: "2026-03-08")
+        var fail = true
+        let model = ScheduleViewModel(now: { self.now }, findGroup: { _ in nil }, fetchSchedule: { _, _, _ in [parent] }, fetchSubgroups: { _, _, _ in
+            [SubGroupItem(groupId: "s1", name: "1"), SubGroupItem(groupId: "s2", name: "2")]
+        }, fetchSubgroupSchedule: { _, sub, _, _, _ in
+            if sub == "s2", fail { throw ExpectedFailure() }
+            return [parent, ScheduleItem(id: sub == "s1" ? 2 : 3, date: "2026-03-08")]
+        })
+        let user = UserDTO(scheduleGroupUID: "main", groupName: "ИС-21")
+        _ = await model.load(user: user, force: false)
+        XCTAssertEqual(model.items, [parent])
+        XCTAssertTrue(model.availableSubgroups.isEmpty)
+        XCTAssertNotNil(model.subgroupWarning)
+        XCTAssertNil(model.error)
+        fail = false
+        _ = await model.load(user: user, force: true)
+        XCTAssertNil(model.subgroupWarning)
+        XCTAssertEqual(model.items.compactMap(\.id), [1, 2, 3])
+    }
+
+    @MainActor
+    func testLateSubgroupCatalogCannotOverwriteNewGroup() async {
+        let gate = ScheduleGate()
+        let model = ScheduleViewModel(now: { self.now }, findGroup: { _ in nil }, fetchSchedule: { _, _, _ in [] }, fetchSubgroups: { _, uid, _ in
+            if uid == "old" { await gate.wait() }
+            return [SubGroupItem(groupId: "\(uid)-sub", name: uid)]
+        }, fetchSubgroupSchedule: { main, _, _, _, _ in [ScheduleItem(name: main)] })
+        let old = Task { await model.load(user: UserDTO(scheduleGroupUID: "old", groupName: "Old"), force: false) }
+        await gate.waitUntilStarted()
+        _ = await model.load(user: UserDTO(scheduleGroupUID: "new", groupName: "New"), force: false)
+        gate.resume()
+        _ = await old.value
+        XCTAssertEqual(model.availableSubgroups.map(\.groupId), ["new-sub"])
+        XCTAssertEqual(model.items.compactMap(\.name), ["new"])
+    }
+
 }
+
+private struct ExpectedFailure: Error {}
 
 // Deterministically hold one response until its replacement has completed; no sleeps.
 @MainActor private final class ScheduleGate {

@@ -60,7 +60,7 @@
                 <Grid Padding="{x:Static utils:LayoutMetrics.ServiceCardPaddingThickness}" ColumnDefinitions="*,auto" ColumnSpacing="{x:Static utils:LayoutMetrics.GridGutter}">
                     <VerticalStackLayout VerticalOptions="Center" Spacing="2">
                         <Label Text="Фильтры расписания" Style="{StaticResource SectionTitle}" />
-                        <Label Text="Подгруппа, аудитория и преподаватель"
+                        <Label Text="Группа, подгруппа, аудитория и преподаватель"
                                Style="{StaticResource SectionSubtitle}" />
                     </VerticalStackLayout>
                     <Button Grid.Column="1"
@@ -75,9 +75,14 @@
                                      Padding="{x:Static utils:LayoutMetrics.ServiceCardPaddingThickness}"
                                      Spacing="0"
                                      IsVisible="{Binding FiltersIsVisible}">
+                    <VerticalStackLayout.Triggers>
+                        <DataTrigger TargetType="VerticalStackLayout" Binding="{Binding IsScheduleBusy}" Value="True">
+                            <Setter Property="IsEnabled" Value="False" />
+                        </DataTrigger>
+                    </VerticalStackLayout.Triggers>
                     <CollectionView ItemsSource="{Binding Subgroups}"
                                     MinimumHeightRequest="52"
-                                    ItemSizingStrategy="MeasureFirstItem"
+                                    ItemSizingStrategy="MeasureAllItems"
                                     HorizontalScrollBarVisibility="Never"
                                     BackgroundColor="Transparent"
                                     SelectionMode="Single"
@@ -88,10 +93,11 @@
                             <LinearItemsLayout Orientation="Horizontal" ItemSpacing="{x:Static utils:LayoutMetrics.GridGutter}" />
                         </CollectionView.ItemsLayout>
                         <CollectionView.ItemTemplate>
-                            <DataTemplate x:DataType="models:SubGroup">
+                            <DataTemplate x:DataType="models:ScheduleGroupOption">
                                 <Border Style="{StaticResource FilterButtons}">
                                     <Label x:Name="FilterLabel"
                                            Text="{Binding Name}"
+                                           LineBreakMode="NoWrap"
                                            TextColor="{DynamicResource TextSecondary}"
                                            FontFamily="MontserratSemiBold"
                                            FontSize="12" />

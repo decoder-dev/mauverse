@@ -17,7 +17,8 @@ os.environ.setdefault("DEBT_DB_PASSWORD", "test")
 from apps.database.settings import ParsingSettings
 from apps.gateway.errors import UpstreamResponseError
 from apps.gateway.models.schedule import ScheduleDTO
-from apps.gateway.routers.api import get_news, get_schedule
+from apps.gateway.models.users import GroupName
+from apps.gateway.routers.api import get_news, get_schedule, get_subgroup_info
 from apps.gateway.utils.parser import ParserType, rss_parser
 
 
@@ -140,3 +141,33 @@ class TeacherScheduleTests(unittest.TestCase):
             ],
         )
         self.assertTrue(all(r["date"] == "2026-03-07" and r["starttime"] == "09:00" for r in rows))
+
+
+class SubgroupCatalogTests(unittest.TestCase):
+    def test_exact_parent_relationship_not_group_name_prefix(self):
+        with closing(sqlite3.connect(":memory:")) as db:
+            db.executescript(
+                """
+                ATTACH DATABASE ':memory:' AS `1c`;
+                CREATE TABLE `1c`.`groups` (UID, `group`, speciality, UID_mg, maingroup_id);
+                INSERT INTO `1c`.`groups` VALUES
+                    ('main', 'ИС-21', 'Информатика', '', 0),
+                    ('other', 'ИС-21-10', 'Информатика', '', 0),
+                    ('child1', 'ИС-21-1', 'Информатика', 'main', 1),
+                    ('child2', 'Лабораторная подгруппа', 'Информатика', 'main', 1),
+                    ('unrelated', 'ИС-21-10-1', 'Информатика', 'other', 2);
+                """
+            )
+
+            def execute_fixture(_provider, sql, params):
+                return db.execute(sql.replace("%s", "?"), params).fetchall()
+
+            with patch("apps.database.queries.user_queries.execute_query", execute_fixture):
+                result = get_subgroup_info(GroupName(group_name="ИС-21"))
+                absent = get_subgroup_info(GroupName(group_name="ИС-22"))
+
+        self.assertEqual("main", result["groupid"])
+        self.assertEqual(
+            {"child1", "child2"}, {child["groupid"] for child in result["subgroups"]}
+        )
+        self.assertEqual({"error": "Группа не найдена", "subgroups": []}, absent)

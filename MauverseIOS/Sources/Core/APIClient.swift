@@ -202,6 +202,7 @@ actor ScheduleAPIClient {
     private let groupsCacheKey = "mauverse.schedule.groups.v1"
     private let groupsCacheDateKey = "mauverse.schedule.groups.date.v1"
     private let scheduleCachePrefix = "mauverse.schedule.items.v1."
+    private let subgroupCachePrefix = "mauverse.schedule.subgroups.v1."
 
     private init() {
         let configuration = URLSessionConfiguration.default
@@ -226,6 +227,63 @@ actor ScheduleAPIClient {
             }
             return result
         } catch {
+            if let cached = scheduleCache[key] { return cached }
+            if let data = UserDefaults.standard.data(forKey: persistedScheduleKey(key)),
+               let cached = try? JSONDecoder().decode([ScheduleItem].self, from: data) {
+                scheduleCache[key] = cached
+                return cached
+            }
+            throw error
+        }
+    }
+
+    func subgroups(groupName: String, mainUID: String, user: UserDTO?) async throws -> [SubGroupItem] {
+        let key = subgroupCachePrefix + mainUID.lowercased()
+        do {
+            let response: SubGroupDTO = try await APIClient.shared.post(
+                "get_subgroups", body: GroupRequest(groupName: groupName), user: user, retryOnTransient: true
+            )
+            try Task.checkCancellation()
+            guard let subgroups = response.validatedSubgroups(mainUID: mainUID) else {
+                throw APIError.server(response.error ?? "Не удалось получить подгруппы учебной группы")
+            }
+            if let data = try? JSONEncoder().encode(subgroups) {
+                UserDefaults.standard.set(data, forKey: key)
+            }
+            return subgroups
+        } catch {
+            try Task.checkCancellation()
+            if let data = UserDefaults.standard.data(forKey: key),
+               let cached = try? JSONDecoder().decode([SubGroupItem].self, from: data) {
+                return cached
+            }
+            throw error
+        }
+    }
+
+    /// The gateway contract includes both shared main-group rows and this subgroup's rows.
+    /// Keep a separate offline cache from the direct schedule API to prevent mixing contracts.
+    func subgroupSchedule(mainUID: String, subgroupUID: String, start: String, end: String,
+                          user: UserDTO?) async throws -> [ScheduleItem] {
+        let key = "gateway|\(mainUID)|\(subgroupUID)|\(start)|\(end)"
+        do {
+            let response: GatewayScheduleResponse = try await APIClient.shared.post(
+                "get_schedule", body: ScheduleRequest(startDate: start, endDate: end,
+                                                       groupId: mainUID, subgroupId: subgroupUID),
+                user: user, retryOnTransient: true
+            )
+            try Task.checkCancellation()
+            guard ScheduleTimeline.text(response.error) == nil, let schedules = response.schedules else {
+                throw APIError.server(response.error ?? "Не удалось получить расписание подгруппы")
+            }
+            let result = schedules.map(\.item)
+            scheduleCache[key] = result
+            if let data = try? JSONEncoder().encode(result) {
+                UserDefaults.standard.set(data, forKey: persistedScheduleKey(key))
+            }
+            return result
+        } catch {
+            try Task.checkCancellation()
             if let cached = scheduleCache[key] { return cached }
             if let data = UserDefaults.standard.data(forKey: persistedScheduleKey(key)),
                let cached = try? JSONDecoder().decode([ScheduleItem].self, from: data) {
@@ -290,7 +348,7 @@ actor ScheduleAPIClient {
         UserDefaults.standard.removeObject(forKey: groupsCacheKey)
         UserDefaults.standard.removeObject(forKey: groupsCacheDateKey)
         for key in UserDefaults.standard.dictionaryRepresentation().keys
-        where key.hasPrefix(scheduleCachePrefix) {
+        where key.hasPrefix(scheduleCachePrefix) || key.hasPrefix(subgroupCachePrefix) {
             UserDefaults.standard.removeObject(forKey: key)
         }
     }
@@ -404,6 +462,6 @@ struct DebtRequest: Encodable {
 struct ScheduleRequest: Encodable {
     let startDate: String
     let endDate: String
-    let groupId: Int?
-    let subgroupId: Int?
+    let groupId: String?
+    let subgroupId: String?
 }

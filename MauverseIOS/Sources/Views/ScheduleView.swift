@@ -6,7 +6,9 @@ struct ScheduleView: View {
     @Binding var selectedTab: Int
     @State private var model = ScheduleViewModel(
         findGroup: { try await ScheduleAPIClient.shared.findGroup(named: $0) },
-        fetchSchedule: { try await ScheduleAPIClient.shared.schedule(uid: $0, start: $1, end: $2) }
+        fetchSchedule: { try await ScheduleAPIClient.shared.schedule(uid: $0, start: $1, end: $2) },
+        fetchSubgroups: { try await ScheduleAPIClient.shared.subgroups(groupName: $0, mainUID: $1, user: $2) },
+        fetchSubgroupSchedule: { try await ScheduleAPIClient.shared.subgroupSchedule(mainUID: $0, subgroupUID: $1, start: $2, end: $3, user: $4) }
     )
 
     var body: some View {
@@ -76,6 +78,40 @@ struct ScheduleView: View {
                         }
                         .padding(.vertical, 2)
                         .mauHorizontalScrollTrailingInset()
+                    }
+
+                    if !model.availableSubgroups.isEmpty {
+                        VStack(alignment: .leading, spacing: MauLayout.sectionHeaderBottom) {
+                            Text("Подгруппа")
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(MauTheme.muted)
+                            ScrollView(.horizontal, showsIndicators: false) {
+                                HStack(spacing: MauLayout.gridGutter) {
+                                    FilterChip(title: "Вся группа", selected: model.selectedSubgroup == nil) {
+                                        model.selectSubgroup(nil)
+                                    }
+                                    .accessibilityLabel("Вся группа, все подгруппы")
+                                    ForEach(model.availableSubgroups) { subgroup in
+                                        FilterChip(title: subgroup.name, selected: model.selectedSubgroup == subgroup.groupId) {
+                                            model.selectSubgroup(subgroup.groupId)
+                                        }
+                                    }
+                                }
+                                .mauHorizontalScrollTrailingInset()
+                            }
+                        }
+                    }
+                    if let warning = model.subgroupWarning {
+                        VStack(alignment: .leading, spacing: 8) {
+                            Label(warning, systemImage: "exclamationmark.triangle")
+                                .font(.caption)
+                                .foregroundStyle(MauTheme.muted)
+                            Button("Повторить загрузку") { Task { await reload() } }
+                                .buttonStyle(.bordered)
+                                .disabled(model.isLoading)
+                        }
+                        .padding(MauLayout.cardPadding)
+                        .mauSurface(radius: 16)
                     }
 
                     if !model.availableTeachers.isEmpty || !model.availableRooms.isEmpty {
@@ -149,7 +185,7 @@ struct ScheduleView: View {
                             .transition(.opacity.combined(with: .move(edge: .bottom)))
                     } else {
                         LazyVStack(spacing: 12) {
-                            ForEach(lessons, id: \.stableID) { item in
+                            ForEach(lessons, id: \.self) { item in
                                 LessonCard(item: item)
                                     .transition(.asymmetric(
                                         insertion: .opacity.combined(with: .move(edge: .trailing)),

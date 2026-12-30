@@ -7,6 +7,7 @@ using mau.Models;
 using mau.Utils;
 using mau.Utils.API.Interaface;
 using mau.Utils.Services.Interface;
+using mau.Utils.Services;
 
 using Microsoft.EntityFrameworkCore;
 
@@ -35,7 +36,7 @@ namespace mau.ViewModel.Schedules
         List<Room> _roomsList = [];
 
         [ObservableProperty]
-        List<SubGroup> _subgroups = [];
+        List<ScheduleGroupOption> _subgroups = [];
 
         [ObservableProperty]
         List<string> _teacherList = [];
@@ -44,7 +45,7 @@ namespace mau.ViewModel.Schedules
         WeekDaysDTO _selectedDay = null!;
 
         [ObservableProperty]
-        SubGroup? _selectedSubgroup;
+        ScheduleGroupOption? _selectedSubgroup;
 
         [ObservableProperty]
         bool _filtersIsVisible;
@@ -76,7 +77,10 @@ namespace mau.ViewModel.Schedules
         bool _isFiltered;
         bool _isInitialized;
         string? _subgroupsLoadedForGroup;
+        string[] _groupSubgroupIds = [];
+        ScheduleGroupOption? _appliedSubgroup;
         List<ScheduleNote> _defaultSchedules = [];
+        List<ScheduleNote> _displayedSchedules = [];
         private readonly IUserRequests _userRequests;
         private readonly IParserRequests _parserRequests;
         private readonly IMemoryCache _memoryCache;
@@ -122,11 +126,18 @@ namespace mau.ViewModel.Schedules
             var shouldRender = _renderedScheduleVersion != ScheduleVersion || _renderedWeekStart != currentWeekStart;
             if (shouldRender)
             {
-                RenderSchedule();
-                if (!_isFiltered)
+                if (_renderedScheduleVersion != ScheduleVersion)
+                {
                     _defaultSchedules = [.. ScheduleList];
+                    _displayedSchedules = [.. _defaultSchedules];
+                    _isFiltered = false;
+                    _appliedSubgroup = GroupScheduleFilter.ProfileSelection(
+                        Subgroups, CurrentUser?.SubGroupId ?? string.Empty);
+                    SelectedSubgroup = _appliedSubgroup;
+                }
+                RenderSchedule();
             }
-            if (_isInitialized)
+            if (_isInitialized && _subgroupsLoadedForGroup == CurrentProfileKey())
                 return;
 
             IsBusy = true;
@@ -152,6 +163,9 @@ namespace mau.ViewModel.Schedules
         [RelayCommand]
         async Task FilterData(CancellationToken cancellationToken)
         {
+            if (IsScheduleBusy)
+                return;
+
             var teacher = TeacherName?.Trim() ?? string.Empty;
             if (string.Equals(teacher, "Ничего не найдено", StringComparison.Ordinal))
                 return;
@@ -177,7 +191,6 @@ namespace mau.ViewModel.Schedules
             RoomsList.Clear();
             TeacherFilterListIsVisible = false;
             RoomFilterListIsVisible = false;
-            _isFiltered = true;
         }
 
         [RelayCommand]
@@ -206,25 +219,54 @@ namespace mau.ViewModel.Schedules
         [RelayCommand]
         async Task FilterBySubgroup(CancellationToken cancellationToken)
         {
-            if (SelectedSubgroup is null)
+            var selection = SelectedSubgroup;
+            if (selection is null || IsScheduleBusy ||
+                (selection == _appliedSubgroup && !_isFiltered))
+                return;
+
+            await ApplyGroupScheduleAsync(selection, cancellationToken);
+        }
+
+        private async Task ApplyGroupScheduleAsync(
+            ScheduleGroupOption selection, CancellationToken cancellationToken)
+        {
+            var user = CurrentUser;
+            if (user is null || user.Role != UserRole.Student ||
+                string.IsNullOrWhiteSpace(user.GroupId))
                 return;
 
             IsBusy = true;
             IsScheduleBusy = true;
             try
             {
-                await LoadSchedule(subgroupId: SelectedSubgroup.GroupId, cancellationToken);
-                _defaultSchedules = [.. ScheduleList];
+                var schedules = await LoadGroupSchedule(
+                    user.GroupId, selection, _groupSubgroupIds, cancellationToken);
+                cancellationToken.ThrowIfCancellationRequested();
+                if (!ReferenceEquals(user, CurrentUser))
+                    return;
+
+                _appliedSubgroup = selection;
+                _defaultSchedules = schedules;
+                _displayedSchedules = [.. schedules];
                 _isFiltered = false;
+                SelectedRoom = null;
+                RoomName = string.Empty;
+                TeacherName = string.Empty;
+                TeacherFilterListIsVisible = false;
+                RoomFilterListIsVisible = false;
+                Interlocked.Exchange(ref _throttleCts, null)?.Cancel();
+                SelectedSubgroup = selection;
                 RenderSchedule();
             }
             catch (OperationCanceledException)
             {
+                SelectedSubgroup = _isFiltered ? null : _appliedSubgroup;
             }
             catch (Exception ex)
             {
+                SelectedSubgroup = _isFiltered ? null : _appliedSubgroup;
                 System.Diagnostics.Debug.WriteLine(ex);
-                await AppShell.DisplaySnackbarAsync("Не удалось загрузить расписание подгруппы");
+                await AppShell.DisplaySnackbarAsync("Не удалось загрузить расписание группы");
             }
             finally
             {
@@ -234,8 +276,20 @@ namespace mau.ViewModel.Schedules
         }
 
         [RelayCommand]
-        async Task Refresh()
+        async Task Refresh(CancellationToken cancellationToken)
         {
+            if (IsScheduleBusy)
+                return;
+
+            // An alternate group view is local to this screen. Refresh it in
+            // place without overwriting the user's personal cached schedule.
+            if (_appliedSubgroup is { } selection &&
+                (selection.IsWholeGroup || selection.GroupId != CurrentUser?.SubGroupId))
+            {
+                await ApplyGroupScheduleAsync(selection, cancellationToken);
+                return;
+            }
+
             TeacherName = string.Empty;
             RoomName = string.Empty;
             await _navigation.NavigateAsync($"///{nameof(LoadingPage)}?refresh=true&redirect={nameof(SchedulePage)}");
@@ -252,7 +306,11 @@ namespace mau.ViewModel.Schedules
             {
                 CurrentScheduleLabel = $"{SelectedDay.Day} {SelectedDay.Month}";
                 ScheduleFrameIsVisible = false;
-                await LoadSchedule(roomId, teacher, cancellationToken);
+                var schedules = await LoadSchedule(roomId, teacher, cancellationToken);
+                cancellationToken.ThrowIfCancellationRequested();
+                _displayedSchedules = schedules;
+                _isFiltered = true;
+                SelectedSubgroup = null;
                 RenderSchedule();
             }
             catch (OperationCanceledException)
@@ -270,30 +328,49 @@ namespace mau.ViewModel.Schedules
             }
         }
 
+        private static string CurrentProfileKey() =>
+            CurrentUser is { } user
+                ? $"{user.UserId}:{user.GroupId}:{user.SubGroupId}:{user.GroupName}"
+                : string.Empty;
+
         async Task LoadSubgroupsFilterAsync(CancellationToken cancellationToken)
         {
-            if (CurrentUser is null ||
-                CurrentUser.Role != UserRole.Student ||
-                string.IsNullOrWhiteSpace(CurrentUser.GroupName))
+            var user = CurrentUser;
+            var profileKey = CurrentProfileKey();
+            if (user is null || user.Role != UserRole.Student ||
+                string.IsNullOrWhiteSpace(user.GroupName) ||
+                string.IsNullOrWhiteSpace(user.GroupId))
             {
                 IsHaveSubgroups = false;
                 Subgroups = [];
+                _groupSubgroupIds = [];
+                _appliedSubgroup = null;
+                SelectedSubgroup = null;
+                _subgroupsLoadedForGroup = profileKey;
                 return;
             }
 
-            var normalizedGroup = CurrentUser.GroupName.Trim();
-            if (string.Equals(_subgroupsLoadedForGroup, normalizedGroup, StringComparison.OrdinalIgnoreCase))
+            if (_subgroupsLoadedForGroup == profileKey)
                 return;
 
-            var subgroups = await _userRequests.GetSubGroupsAsync(normalizedGroup, cancellationToken);
-            _subgroupsLoadedForGroup = normalizedGroup;
-            if (subgroups?.SubGroups?.Any() != true)
-            {
-                IsHaveSubgroups = false;
+            IsHaveSubgroups = false;
+            Subgroups = [];
+            _appliedSubgroup = null;
+            SelectedSubgroup = null;
+            _groupSubgroupIds = [];
+            var result = await _userRequests.GetSubGroupsAsync(user.GroupName.Trim(), cancellationToken);
+            cancellationToken.ThrowIfCancellationRequested();
+            if (profileKey != CurrentProfileKey())
                 return;
-            }
-            IsHaveSubgroups = true;
-            Subgroups = subgroups.SubGroups.ToList();
+
+            var actualSubgroups = result?.SubGroups?.ToList() ?? [];
+            _groupSubgroupIds = actualSubgroups.Select(item => item.GroupId).ToArray();
+            var options = GroupScheduleFilter.CreateOptions(user.GroupId, user.SubGroupId, actualSubgroups);
+            _appliedSubgroup = GroupScheduleFilter.ProfileSelection(options, user.SubGroupId);
+            Subgroups = options;
+            SelectedSubgroup = _appliedSubgroup;
+            IsHaveSubgroups = options.Count > 0;
+            _subgroupsLoadedForGroup = profileKey;
         }
 
         void LoadDaysData()
@@ -324,8 +401,10 @@ namespace mau.ViewModel.Schedules
                 }
             }
 
+            var previouslySelectedDate = SelectedDay?.Date;
             Days = new(days);
-            SelectedDay = Days.FirstOrDefault(day => day.Date == DateTime.Today) ?? Days.First();
+            SelectedDay = Days.FirstOrDefault(day => day.Date == previouslySelectedDate)
+                ?? Days.FirstOrDefault(day => day.Date == DateTime.Today) ?? Days.First();
         }
 
         void RenderSchedule()
@@ -356,13 +435,13 @@ namespace mau.ViewModel.Schedules
         bool CheckDaySchedule(int day)
         {
             var selectedDate = GetDateByDayNumber(day);
-            return ScheduleList.Any(p => p.Date.Date == selectedDate.Date);
+            return _displayedSchedules.Any(p => p.Date.Date == selectedDate.Date);
         }
 
         List<ScheduleNote> GetScheduleByDate(int day)
         {
             var selectedDate = GetDateByDayNumber(day);
-            return ScheduleList.Where(p => p.Date.Date == selectedDate.Date).ToList();
+            return _displayedSchedules.Where(p => p.Date.Date == selectedDate.Date).ToList();
         }
 
         private DateTime GetDateByDayNumber(int day)
@@ -391,16 +470,15 @@ namespace mau.ViewModel.Schedules
                 {
                     TeacherFilterListIsVisible = false;
                     TeacherList.Clear();
-                    if (_isFiltered)
+                    if (_isFiltered && string.IsNullOrWhiteSpace(RoomName) &&
+                        string.IsNullOrWhiteSpace(TeacherName))
                     {
                         RestoreDefaultSchedule();
-                        _isFiltered = false;
                     }
                     return;
                 }
                 TeacherList = [.. Teachers.Where(p => p.Contains(TeacherName, StringComparison.OrdinalIgnoreCase)).Take(5)];
                 TeacherFilterListIsVisible = true;
-                _isFiltered = true;
                 if (TeacherList.Count == 0)
                     TeacherList.Add("Ничего не найдено");
             }
@@ -425,16 +503,15 @@ namespace mau.ViewModel.Schedules
                 {
                     RoomFilterListIsVisible = false;
                     RoomsList.Clear();
-                    if (_isFiltered)
+                    if (_isFiltered && string.IsNullOrWhiteSpace(RoomName) &&
+                        string.IsNullOrWhiteSpace(TeacherName))
                     {
                         RestoreDefaultSchedule();
-                        _isFiltered = false;
                     }
                     return;
                 }
                 RoomsList = [.. Rooms.Where(p => p.Name.Contains(RoomName, StringComparison.OrdinalIgnoreCase)).Take(5)];
                 RoomFilterListIsVisible = true;
-                _isFiltered = true;
                 if (RoomsList.Count == 0)
                 {
                     RoomsList.Add(new Room { Name = "Ничего не найдено", RoomId = 0 });
@@ -465,7 +542,9 @@ namespace mau.ViewModel.Schedules
 
         private void RestoreDefaultSchedule()
         {
-            ScheduleList = [.. _defaultSchedules];
+            _displayedSchedules = [.. _defaultSchedules];
+            _isFiltered = false;
+            SelectedSubgroup = _appliedSubgroup;
             RenderSchedule();
         }
 
@@ -524,6 +603,7 @@ namespace mau.ViewModel.Schedules
             LoadDataCommand.Cancel();
             FilterDataCommand.Cancel();
             FilterBySubgroupCommand.Cancel();
+            RefreshCommand.Cancel();
             Interlocked.Exchange(ref _throttleCts, null)?.Cancel();
             Interlocked.Exchange(ref _filterCatalogCts, null)?.Cancel();
             _filterCatalogLoadTask = null;
