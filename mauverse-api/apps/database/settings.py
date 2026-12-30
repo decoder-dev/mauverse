@@ -132,6 +132,8 @@ class ParsingSettings(BaseSettings):
         "SCIENCE_URL",
         "STUDENTS_URL",
         "OTHER_URL",
+        "APPLICANT_URL",
+        "CALENDAR_URL",
     )
     @classmethod
     def validate_relative_path(cls, value: str, info: ValidationInfo) -> str:

@@ -158,6 +158,46 @@ struct UserDTO: Codable, Equatable {
     }
 }
 
+/// Pairs a response with the username and token that sent it. Never logged or persisted.
+struct RequestSession: Equatable, Sendable {
+    let username: String?
+    let token: String
+
+    init?(username: String?, token: String?) {
+        guard let token, !token.isEmpty else { return nil }
+        self.username = username
+        self.token = token
+    }
+}
+
+extension UserDTO {
+    var requestSession: RequestSession? {
+        RequestSession(username: username, token: token?.isEmpty == false ? token : privateToken)
+    }
+
+    /// The profile editor promises to keep the chosen group and credit book on this phone.
+    /// A delayed response may fill defaults but must not undo those edits or another sign-in.
+    mutating func applyProfile(_ profile: UserDTO, requestedFor snapshot: UserDTO) -> Bool {
+        guard let expectedSession = snapshot.requestSession, requestSession == expectedSession else { return false }
+        userId = profile.userId ?? userId
+        firstName = profile.firstName ?? firstName
+        fullName = profile.fullName ?? fullName
+        role = profile.role ?? role
+        if creditBook == nil { creditBook = profile.creditBook }
+        // A selected group has an actual schedule UID. An empty name is an explicit removal.
+        if scheduleGroupUID == nil, groupName != "", groupName == snapshot.groupName,
+           groupId == snapshot.groupId, scheduleGroupUID == snapshot.scheduleGroupUID {
+            groupId = profile.groupId ?? groupId
+            groupName = profile.groupName ?? groupName
+            speciality = profile.speciality ?? speciality
+            if let uid = profile.scheduleGroupUID?.trimmingCharacters(in: .whitespacesAndNewlines), !uid.isEmpty, uid != groupId {
+                scheduleGroupUID = uid
+            }
+        }
+        return true
+    }
+}
+
 struct ScheduleItem: Codable, Identifiable, Hashable {
     var id: Int?
     var name: String?

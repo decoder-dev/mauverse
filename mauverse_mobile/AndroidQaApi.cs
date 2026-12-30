@@ -9,6 +9,8 @@ namespace mau;
 
 internal sealed class AndroidQaApi : IAPIService
 {
+    private int _informationFeedRequests;
+
     public Task<T> GetAsync<T>(string endpoint, CancellationToken cancellationToken = default) =>
         PostAsync<T>(endpoint, cancellationToken: cancellationToken);
 
@@ -47,6 +49,10 @@ internal sealed class AndroidQaApi : IAPIService
                     }
                 ]
             },
+            "/news" when endpoint == $"/news?news_type={(int)RssData.Events}" =>
+                Interlocked.Increment(ref _informationFeedRequests) == 1
+                    ? throw new HttpRequestException("Temporary QA feed outage")
+                    : new List<RssDTO> { new() { Title = "Объявление QA" } },
             "/news" => new List<RssDTO>
             {
                 new()

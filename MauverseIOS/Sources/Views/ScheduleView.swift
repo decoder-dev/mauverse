@@ -1,122 +1,16 @@
 import SwiftUI
 
-@MainActor
-final class ScheduleViewModel: ObservableObject {
-    @Published var items: [ScheduleItem] = []
-    @Published var selectedDate = Calendar.current.startOfDay(for: Date())
-    @Published var selectedTeacher: String?
-    @Published var selectedRoom: String?
-    @Published var isLoading = false
-    @Published var error: String?
-    private var activeRequest = UUID()
-
-    let dates: [Date] = (0..<14).compactMap {
-        Calendar.current.date(byAdding: .day, value: $0, to: Calendar.current.startOfDay(for: Date()))
-    }
-
-    var availableTeachers: [String] {
-        Array(Set(items.compactMap { item -> String? in
-            guard let teacher = item.teacher?.trimmingCharacters(in: .whitespacesAndNewlines),
-                  !teacher.isEmpty else { return nil }
-            return teacher
-        })).sorted()
-    }
-
-    var availableRooms: [String] {
-        Array(Set(items.compactMap { item -> String? in
-            guard let room = item.room?.trimmingCharacters(in: .whitespacesAndNewlines),
-                  !room.isEmpty else { return nil }
-            return room
-        })).sorted()
-    }
-
-    func selectTeacher(_ teacher: String?) {
-        selectedTeacher = teacher
-        if teacher != nil { selectedRoom = nil }
-    }
-
-    func selectRoom(_ room: String?) {
-        selectedRoom = room
-        if room != nil { selectedTeacher = nil }
-    }
-
-    func load(user: UserDTO?) async -> ScheduleGroup? {
-        let request = UUID()
-        activeRequest = request
-        guard let user else {
-            error = "Необходимо войти в аккаунт"
-            items = []
-            return nil
-        }
-        isLoading = true
-        error = nil
-        defer {
-            if activeRequest == request { isLoading = false }
-        }
-        let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: "en_US_POSIX")
-        formatter.dateFormat = "yyyy-MM-dd"
-        do {
-            var resolvedGroup: ScheduleGroup?
-            var uid = user.scheduleGroupUID
-            if uid?.isEmpty != false, let groupName = user.groupName, !groupName.isEmpty {
-                resolvedGroup = try await ScheduleAPIClient.shared.findGroup(named: groupName)
-                uid = resolvedGroup?.uid
-            }
-            guard let uid, !uid.isEmpty else {
-                throw APIError.server("Выберите существующую учебную группу в профиле")
-            }
-            let loaded = try await ScheduleAPIClient.shared.schedule(
-                uid: uid,
-                start: formatter.string(from: dates.first ?? Date()),
-                end: formatter.string(from: dates.last ?? Date())
-            )
-            guard activeRequest == request else { return nil }
-            items = loaded
-            if let selectedTeacher, !availableTeachers.contains(selectedTeacher) {
-                self.selectedTeacher = nil
-            }
-            if let selectedRoom, !availableRooms.contains(selectedRoom) {
-                self.selectedRoom = nil
-            }
-            return resolvedGroup
-        } catch {
-            guard activeRequest == request else { return nil }
-            self.error = error.localizedDescription
-            return nil
-        }
-    }
-
-    func items(for date: Date) -> [ScheduleItem] {
-        let formats = ["yyyy-MM-dd", "dd.MM.yyyy", "yyyy-MM-dd'T'HH:mm:ss"]
-        return items.filter { item in
-            guard let value = item.date else { return false }
-            let matchesDate = formats.contains { format in
-                let parser = DateFormatter()
-                parser.locale = Locale(identifier: "en_US_POSIX")
-                parser.dateFormat = format
-                guard let parsed = parser.date(from: value) else { return false }
-                return Calendar.current.isDate(parsed, inSameDayAs: date)
-            }
-            guard matchesDate else { return false }
-            if let selectedTeacher {
-                return item.teacher == selectedTeacher
-            }
-            if let selectedRoom {
-                return item.room == selectedRoom
-            }
-            return true
-        }
-        .sorted { ($0.startTime ?? "") < ($1.startTime ?? "") }
-    }
-}
-
 struct ScheduleView: View {
     @EnvironmentObject private var session: SessionStore
+    @Environment(\.scenePhase) private var scenePhase
     @Binding var selectedTab: Int
-    @StateObject private var model = ScheduleViewModel()
+    @State private var model = ScheduleViewModel(
+        findGroup: { try await ScheduleAPIClient.shared.findGroup(named: $0) },
+        fetchSchedule: { try await ScheduleAPIClient.shared.schedule(uid: $0, start: $1, end: $2) }
+    )
 
     var body: some View {
+        let lessons = model.items(for: model.selectedDate)
         ZStack {
             MauBackground()
             ScrollView {
@@ -125,8 +19,7 @@ struct ScheduleView: View {
                         pageTitle(
                             "Расписание",
                             subtitle: model.selectedDate.formatted(
-                                .dateTime
-                                    .locale(Locale(identifier: "ru_RU"))
+                                ScheduleTimeline.russianDate
                                     .weekday(.wide)
                                     .day()
                                     .month(.wide)
@@ -141,6 +34,7 @@ struct ScheduleView: View {
                         .buttonStyle(.plain)
                         .mauGlass(radius: 16)
                         .disabled(model.isLoading)
+                        .accessibilityLabel("Обновить расписание")
                     }
 
                     Button {
@@ -169,8 +63,15 @@ struct ScheduleView: View {
                     ScrollView(.horizontal, showsIndicators: false) {
                         HStack(spacing: MauLayout.gridGutter) {
                             ForEach(model.dates, id: \.self) { date in
-                                DateChip(date: date, selected: Calendar.current.isDate(date, inSameDayAs: model.selectedDate))
-                                    .onTapGesture { withAnimation(.snappy) { model.selectedDate = date } }
+                                let selected = date == model.selectedDate
+                                Button {
+                                    withAnimation(.snappy) { model.selectedDate = date }
+                                } label: {
+                                    DateChip(date: date, selected: selected)
+                                }
+                                .buttonStyle(.plain)
+                                .accessibilityLabel(date.formatted(ScheduleTimeline.russianDate.weekday(.wide).day().month(.wide)))
+                                .accessibilityAddTraits(selected ? .isSelected : [])
                             }
                         }
                         .padding(.vertical, 2)
@@ -189,6 +90,7 @@ struct ScheduleView: View {
                                             title: "Все",
                                             selected: model.selectedTeacher == nil
                                         ) { model.selectTeacher(nil) }
+                                        .accessibilityLabel("Все преподаватели")
                                         ForEach(model.availableTeachers, id: \.self) { teacher in
                                             FilterChip(
                                                 title: teacher,
@@ -209,6 +111,7 @@ struct ScheduleView: View {
                                             title: "Все",
                                             selected: model.selectedRoom == nil
                                         ) { model.selectRoom(nil) }
+                                        .accessibilityLabel("Все аудитории")
                                         ForEach(model.availableRooms, id: \.self) { room in
                                             FilterChip(
                                                 title: room,
@@ -231,16 +134,22 @@ struct ScheduleView: View {
                         .transition(.opacity)
                     } else if let error = model.error {
                         VStack(spacing: 12) {
-                            EmptyState(icon: "wifi.exclamationmark", title: "Не удалось загрузить", message: error)
-                            Button("Повторить") { Task { await reload() } }
-                                .buttonStyle(.borderedProminent)
+                            if model.needsGroupSelection {
+                                EmptyState(icon: "person.3", title: "Уточните учебную группу", message: error)
+                                Button("Открыть профиль") { selectedTab = 4 }
+                                    .buttonStyle(.borderedProminent)
+                            } else {
+                                EmptyState(icon: "wifi.exclamationmark", title: "Не удалось загрузить", message: error)
+                                Button("Повторить") { Task { await reload() } }
+                                    .buttonStyle(.borderedProminent)
+                            }
                         }
-                    } else if model.items(for: model.selectedDate).isEmpty {
+                    } else if lessons.isEmpty {
                         EmptyState(icon: "cup.and.saucer.fill", title: "Занятий нет", message: "На выбранную дату расписание пустое")
                             .transition(.opacity.combined(with: .move(edge: .bottom)))
                     } else {
                         LazyVStack(spacing: 12) {
-                            ForEach(model.items(for: model.selectedDate), id: \.stableID) { item in
+                            ForEach(lessons, id: \.stableID) { item in
                                 LessonCard(item: item)
                                     .transition(.asymmetric(
                                         insertion: .opacity.combined(with: .move(edge: .trailing)),
@@ -257,11 +166,18 @@ struct ScheduleView: View {
         }
         .navigationBarTitleDisplayMode(.inline)
         .toolbar(.hidden, for: .navigationBar)
-        .task { if model.items.isEmpty { await reload() } }
+        .task(id: ScheduleSource(user: session.user)) { await reload(force: false) }
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .active, model.dates.first != ScheduleTimeline.calendar.startOfDay(for: Date()) {
+                Task { await reload(force: false) }
+            }
+        }
     }
 
-    private func reload() async {
-        if let group = await model.load(user: session.user) {
+    private func reload(force: Bool = true) async {
+        let source = ScheduleSource(user: session.user)
+        if let group = await model.load(user: session.user, force: force),
+           !Task.isCancelled, ScheduleSource(user: session.user) == source {
             session.update {
                 $0.scheduleGroupUID = group.uid
                 $0.groupId = String(group.groupId)
@@ -278,13 +194,14 @@ private struct DateChip: View {
 
     var body: some View {
         VStack(spacing: 5) {
-            Text(date.formatted(.dateTime.weekday(.abbreviated).locale(Locale(identifier: "ru_RU"))).uppercased())
+            Text(date.formatted(ScheduleTimeline.russianDate.weekday(.abbreviated)).uppercased())
                 .font(.caption2.weight(.bold))
-            Text(date.formatted(.dateTime.day().locale(Locale(identifier: "ru_RU"))))
+            Text(date.formatted(ScheduleTimeline.russianDate.day()))
                 .font(.title3.bold())
         }
         .foregroundStyle(selected ? .white : MauTheme.ink)
-        .frame(width: 58, height: 68)
+        .padding(.horizontal, 4)
+        .frame(minWidth: 58, minHeight: 68)
         .background {
             if selected {
                 RoundedRectangle(cornerRadius: 19, style: .continuous)
@@ -318,8 +235,11 @@ private struct FilterChip: View {
                     }
                 }
                 .mauGlass(radius: 20, style: .thin)
+                .frame(minHeight: 44)
+                .contentShape(Rectangle())
         }
         .mauPressable()
+        .accessibilityAddTraits(selected ? .isSelected : [])
         .sensoryFeedback(.selection, trigger: selected)
     }
 }
@@ -371,9 +291,6 @@ private struct LessonCard: View {
                 HStack {
                     if let room = item.room, !room.isEmpty {
                         Label(room, systemImage: "mappin.and.ellipse")
-                    }
-                    if let type = item.pairType, !type.isEmpty {
-                        Text(type)
                     }
                 }
                 .font(.caption)

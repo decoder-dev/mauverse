@@ -29,6 +29,8 @@ jobs:
     steps:
       - name: Check out sources
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Set up Python
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
@@ -61,6 +63,8 @@ jobs:
     steps:
       - name: Check out sources
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Build image
         run: docker build --pull --tag mauverce-api:ci mauverse-api
@@ -111,6 +115,8 @@ jobs:
     steps:
       - name: Check out sources
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Set up .NET SDK from global.json
         uses: actions/setup-dotnet@a98b56852c35b8e3190ac28c8c2271da59106c68 # v6.0.0
@@ -181,11 +187,11 @@ jobs:
     name: Native SwiftUI iPhone Release (unsigned)
     runs-on: macos-26
     timeout-minutes: 35
-    env:
-      MAUVERSE_SCHEDULE_TOKEN: ${{ secrets.MAUVERSE_SCHEDULE_TOKEN }}
     steps:
       - name: Check out sources
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Select Xcode 26.5
         shell: bash
@@ -194,6 +200,9 @@ jobs:
           developer_dir="/Applications/Xcode_26.5.app/Contents/Developer"
           test -d "$developer_dir"
           sudo xcode-select --switch "$developer_dir"
+
+      - name: Run native schedule regression tests
+        run: swift test --package-path MauverseIOS
 
       - name: Install project generator
         run: brew install xcodegen
@@ -213,9 +222,15 @@ jobs:
 
       - name: Build native iPhone application without signing
         shell: bash
+        env:
+          # PRs (including forks) must compile without access to a production
+          # token. Preserve the existing trusted-main artifact behavior.
+          MAUVERSE_SCHEDULE_TOKEN: ${{ github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && secrets.MAUVERSE_SCHEDULE_TOKEN || '' }}
         run: |
           set -euo pipefail
-          test -n "$MAUVERSE_SCHEDULE_TOKEN"
+          # An unsigned CI-only build can use a placeholder when no token was
+          # configured. Live schedule access is not part of this build gate.
+          MAUVERSE_SCHEDULE_TOKEN="${MAUVERSE_SCHEDULE_TOKEN:-mauverse-ci-placeholder}"
           xcodebuild \
             -project MauverseIOS/MAUverse.xcodeproj \
             -scheme MAUverse \

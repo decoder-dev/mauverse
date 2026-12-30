@@ -30,56 +30,38 @@ final class HomeViewModel: ObservableObject {
                 retryOnTransient: true
             )
         }
-        if let user {
+        defer { newsTask.cancel(); notificationTask.cancel() }
+        nextLesson = nil
+        let source = ScheduleSource(user: user)
+        if source != .missing {
             do {
-                var uid = user.scheduleGroupUID
-                if uid?.isEmpty != false, let name = user.groupName, !name.isEmpty {
-                    uid = try await ScheduleAPIClient.shared.findGroup(named: name)?.uid
+                guard let resolved = try await source.resolve(using: { try await ScheduleAPIClient.shared.findGroup(named: $0) }) else {
+                    throw APIError.server(source.unavailableMessage)
                 }
-                if let uid, !uid.isEmpty {
-                    let formatter = DateFormatter()
-                    formatter.locale = Locale(identifier: "en_US_POSIX")
-                    formatter.dateFormat = "yyyy-MM-dd"
-                    let start = Date()
-                    let end = Calendar.current.date(byAdding: .day, value: 14, to: start) ?? start
+                let dates = ScheduleTimeline.days(from: Date())
+                if let first = dates.first, let last = dates.last {
                     let lessons = try await ScheduleAPIClient.shared.schedule(
-                    uid: uid,
-                    start: formatter.string(from: start),
-                    end: formatter.string(from: end)
+                        uid: resolved.uid, start: ScheduleTimeline.key(for: first), end: ScheduleTimeline.key(for: last)
                     )
-                    guard activeRequest == request else { return }
-                    nextLesson = lessons
-                        .filter { Self.lessonDate($0) >= Date().addingTimeInterval(-60 * 15) }
-                        .sorted(by: Self.isEarlier)
-                        .first
+                    guard !Task.isCancelled, activeRequest == request else { return }
+                    nextLesson = ScheduleTimeline.nextLesson(in: lessons, now: Date())
                 }
             } catch {
-                guard activeRequest == request else { return }
+                guard !Task.isCancelled, activeRequest == request else { return }
                 lessonError = error.localizedDescription
             }
         }
         do {
             let loadedNews = try await newsTask.value.first
-            guard activeRequest == request else { return }
+            guard !Task.isCancelled, activeRequest == request else { return }
             featuredNews = loadedNews
         } catch {
-            guard activeRequest == request else { return }
+            guard !Task.isCancelled, activeRequest == request else { return }
             newsError = error.localizedDescription
         }
-        if let loaded = try? await notificationTask.value, activeRequest == request {
+        if let loaded = try? await notificationTask.value, !Task.isCancelled, activeRequest == request {
             notifications = Array(loaded.prefix(8))
         }
-    }
-
-    private static func isEarlier(_ lhs: ScheduleItem, _ rhs: ScheduleItem) -> Bool {
-        lessonDate(lhs) < lessonDate(rhs)
-    }
-
-    private static func lessonDate(_ item: ScheduleItem) -> Date {
-        let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: "en_US_POSIX")
-        formatter.dateFormat = "yyyy-MM-dd HH:mm"
-        return formatter.date(from: "\(item.date ?? "") \(item.startTime ?? "00:00")") ?? .distantFuture
     }
 }
 
@@ -99,7 +81,7 @@ struct HomeView: View {
                 VStack(alignment: .leading, spacing: MauLayout.sectionStack) {
                     header
 
-                    if session.user?.groupName?.isEmpty != false {
+                    if ScheduleSource(user: session.user) == .missing {
                         missingGroupCard
                     } else if model.isLoading {
                         lessonSkeleton
@@ -163,7 +145,7 @@ struct HomeView: View {
             .refreshable { await model.load(user: session.user) }
         }
         .toolbar(.hidden, for: .navigationBar)
-        .task { await model.load(user: session.user) }
+        .task(id: ScheduleSource(user: session.user)) { await model.load(user: session.user) }
     }
 
     private var header: some View {
@@ -196,6 +178,7 @@ struct HomeView: View {
                 }
                 .frame(width: 52, height: 52)
             }
+            .accessibilityLabel("Открыть профиль")
         }
     }
 
@@ -362,6 +345,10 @@ private struct NextLessonCard: View {
                     Text(item.name ?? "Занятие")
                         .font(.system(size: 25, weight: .bold, design: .rounded))
                         .lineLimit(2)
+                    if let day = ScheduleTimeline.day(item) {
+                        Text(day.formatted(ScheduleTimeline.russianDate.weekday(.wide).day().month(.wide)))
+                            .font(.subheadline)
+                    }
                     Text([item.startTime, item.endTime].compactMap { $0 }.joined(separator: " — "))
                         .font(.system(size: 32, weight: .bold, design: .rounded))
                 }

@@ -78,8 +78,8 @@ final class APIClient {
     private func addHeaders(to request: inout URLRequest, user: UserDTO?) {
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.setValue("application/json", forHTTPHeaderField: "Accept")
-        if let token = user?.token ?? user?.privateToken {
-            request.setValue(token, forHTTPHeaderField: "X-Auth-Token")
+        if let authenticated = user?.requestSession {
+            request.setValue(authenticated.token, forHTTPHeaderField: "X-Auth-Token")
         }
         if let username = user?.username {
             request.setValue(username, forHTTPHeaderField: "X-Auth-Username")
@@ -102,8 +102,11 @@ final class APIClient {
         }
         guard let http = response as? HTTPURLResponse else { throw APIError.invalidResponse }
         if http.statusCode == 401 {
-            if request.value(forHTTPHeaderField: "X-Auth-Token") != nil {
-                NotificationCenter.default.post(name: .mauverseSessionExpired, object: nil)
+            if let expired = RequestSession(
+                username: request.value(forHTTPHeaderField: "X-Auth-Username"),
+                token: request.value(forHTTPHeaderField: "X-Auth-Token")
+            ) {
+                NotificationCenter.default.post(name: .mauverseSessionExpired, object: expired)
                 throw APIError.server("Сессия истекла. Войдите в аккаунт повторно")
             }
         }

@@ -172,6 +172,13 @@ def main():
         tap_scrolling("Тестовая новость QA")
         wait_for("Материал для проверки карточки и подробностей.", contains=True)
 
+    def news_retry():
+        tab("Новости", "События и объявления университета")
+        tap(wait_for("Информация"))
+        wait_for("Не удалось загрузить новости")
+        tap(wait_for("Повторить загрузку"))
+        wait_for("Объявление QA")
+
     def settings():
         tab("Профиль", "Учетная запись и учебные данные")
         tap_scrolling("Настройки приложения")
@@ -190,6 +197,7 @@ def main():
             check("services", lambda: tab("Сервисы", "Учебные сервисы и разделы сайта МАУ"))
             check("news", lambda: tab("Новости", "События и объявления университета"))
             check("news-detail", news_detail)
+            check("news-filter-retry", news_retry)
             check("profile", lambda: tab("Профиль", "Учетная запись и учебные данные"))
             check("settings", settings)
             for name, label, marker in SERVICES:
