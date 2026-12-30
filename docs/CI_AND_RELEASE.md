@@ -51,6 +51,26 @@ matching provisioning profile. CI imports no certificate and fails if
 `_CodeSignature` or `embedded.mobileprovision` is present. The schedule API
 token is injected only on trusted `main` builds when `MAUVERSE_SCHEDULE_TOKEN` is configured. Pull-request and unconfigured builds use a non-production placeholder: the CI compile gate does not verify live schedule access. A token embedded in an IPA is readable by its recipients, so it must be scoped to public schedule access, never privileged data or administration.
 
+## Unsigned engineering release publication
+
+Normal pushes and pull requests only verify the sources. To request an unsigned
+engineering GitHub prerelease, use the exact trusted-main commit subject
+`Release MAUverse <version>` (e.g. `Release MAUverse 1.12.6`), or explicitly
+set `create_release=true` on a manual main workflow dispatch. Android and iPhone
+version numbers must agree and a versioned release note must exist.
+
+All four CI jobs must succeed on the exact commit. The publishing job alone
+receives `contents: write`; it downloads artifacts from the same run and
+checks package contents, source versions, commit metadata and SHA-256. It
+creates a new versioned GitHub prerelease without overwriting existing assets
+or moving existing tags. The unsigned IPA uses the documented schedule-only
+token from the trusted-main build; an absent or placeholder token blocks
+publication, and the token is not printed. The owner must ensure that this
+embedded token is limited to public schedule access.
+
+Unsigned engineering publication is not signed production promotion; the
+production gates below still apply.
+
 ## Production promotion
 
 1. Require all four CI jobs on the exact release commit.

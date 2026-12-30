@@ -40,7 +40,7 @@ final class InAppBrowserController: NSObject, ObservableObject, WKNavigationDele
 
         let configuration = WKWebViewConfiguration()
         configuration.websiteDataStore = .default()
-        configuration.applicationNameForUserAgent = "MAUverse/1.12.5"
+        configuration.applicationNameForUserAgent = "MAUverse/1.12.6"
         configuration.defaultWebpagePreferences.allowsContentJavaScript = true
         configuration.allowsInlineMediaPlayback = true
         configuration.userContentController.addUserScript(Self.overflowGuardScript)
