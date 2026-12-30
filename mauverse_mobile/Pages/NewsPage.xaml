@@ -43,7 +43,7 @@
                         HorizontalScrollBarVisibility="Never"
                         ItemsSource="{Binding FilterButtons}"
                         SelectedItem="{Binding SelectedButton}"
-                        SelectionChangedCommand="{Binding FilterDataCommand}"
+                        SelectionChangedCommand="{Binding LoadDataCommand}"
                         SelectionMode="Single">
             <CollectionView.ItemsLayout>
                 <LinearItemsLayout Orientation="Horizontal"
@@ -74,10 +74,10 @@
         <Grid Grid.Row="2"
               RowDefinitions="*">
             <Border Style="{StaticResource SurfacePanel}"
-                    IsVisible="{Binding IsLoading}"
+                    IsVisible="{Binding Feed.IsLoading}"
                     VerticalOptions="Start">
                 <HorizontalStackLayout Spacing="10" HorizontalOptions="Center">
-                    <ActivityIndicator IsRunning="{Binding IsLoading}"
+                    <ActivityIndicator IsRunning="{Binding Feed.IsLoading}"
                                        SemanticProperties.Description="Загрузка новостей" />
                     <Label Text="Загружаем новости"
                            Style="{StaticResource SectionSubtitle}"
@@ -85,10 +85,9 @@
                 </HorizontalStackLayout>
             </Border>
             <CollectionView BackgroundColor="Transparent"
-                            IsVisible="{Binding HasContent}"
+                            IsVisible="{Binding Feed.HasContent}"
                             ItemSizingStrategy="MeasureAllItems"
-                            ItemsSource="{Binding News}"
-                            SelectedItem="{Binding SelectedNews}"
+                            ItemsSource="{Binding Feed.Items}"
                             ItemTemplate="{StaticResource NewsItemTemplate}">
                 <CollectionView.Footer>
                     <Grid HeightRequest="{x:Static utils:LayoutMetrics.PageBottomTabClearance}"
@@ -96,16 +95,25 @@
                 </CollectionView.Footer>
             </CollectionView>
             <Border Style="{StaticResource SurfacePanel}"
-                    IsVisible="{Binding IsEmpty}"
+                    IsVisible="{Binding Feed.ShowsNotice}"
                     VerticalOptions="Start">
                 <VerticalStackLayout Spacing="8" HorizontalOptions="Center">
                     <Label Text="{x:Static fonts:FluentUI.news_24_regular}"
                            FontFamily="{x:Static fonts:FluentUI.FontFamily}"
+                           AutomationProperties.IsInAccessibleTree="False"
                            FontSize="28"
                            TextColor="{DynamicResource TextMuted}"
                            HorizontalTextAlignment="Center" />
-                    <Label Text="{Binding EmptyMessage}"
+                    <Label Text="Новостей в этой категории нет"
+                           IsVisible="{Binding Feed.IsEmpty}"
                            Style="{StaticResource EmptyStateTitle}" />
+                    <Label Text="Не удалось загрузить новости"
+                           IsVisible="{Binding Feed.HasError}"
+                           Style="{StaticResource EmptyStateTitle}" />
+                    <Button Text="Повторить загрузку"
+                            Command="{Binding LoadDataCommand}"
+                            IsVisible="{Binding Feed.HasError}"
+                            HorizontalOptions="Center" />
                 </VerticalStackLayout>
             </Border>
         </Grid>

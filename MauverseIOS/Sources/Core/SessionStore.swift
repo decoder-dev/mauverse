@@ -15,8 +15,7 @@ final class SessionStore: ObservableObject {
             user = try? JSONDecoder().decode(UserDTO.self, from: data)
         } else if let legacy = UserDefaults.standard.data(forKey: storageKey) {
             user = try? JSONDecoder().decode(UserDTO.self, from: legacy)
-            if user != nil {
-                KeychainStore.write(legacy, account: storageKey)
+            if user != nil, KeychainStore.write(legacy, account: storageKey) {
                 UserDefaults.standard.removeObject(forKey: storageKey)
             }
         }
@@ -28,10 +27,12 @@ final class SessionStore: ObservableObject {
             forName: .mauverseSessionExpired,
             object: nil,
             queue: .main
-        ) { [weak self] _ in
+        ) { [weak self] notification in
+            guard let expired = notification.object as? RequestSession else { return }
             Task { @MainActor in
-                self?.signOut()
-                self?.errorMessage = "Сессия истекла. Войдите в аккаунт повторно"
+                guard let self, self.user?.requestSession == expired else { return }
+                self.signOut()
+                self.errorMessage = "Сессия истекла. Войдите в аккаунт повторно"
             }
         }
         if user != nil {
@@ -98,17 +99,7 @@ final class SessionStore: ObservableObject {
                 user: current,
                 retryOnTransient: true
             )
-            guard user?.username == current.username else { return }
-            var merged = current
-            merged.userId = profile.userId ?? current.userId
-            merged.firstName = profile.firstName ?? current.firstName
-            merged.fullName = profile.fullName ?? current.fullName
-            merged.role = profile.role ?? current.role
-            merged.creditBook = profile.creditBook ?? current.creditBook
-            merged.groupId = profile.groupId ?? current.groupId
-            merged.groupName = profile.groupName ?? current.groupName
-            merged.speciality = profile.speciality ?? current.speciality
-            merged.scheduleGroupUID = profile.scheduleGroupUID ?? current.scheduleGroupUID
+            guard var merged = user, merged.applyProfile(profile, requestedFor: current) else { return }
             user = merged
             persist()
         } catch {

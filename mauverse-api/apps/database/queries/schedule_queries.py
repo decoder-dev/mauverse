@@ -1,3 +1,4 @@
+from itertools import groupby
 from typing import Any
 
 from apps.database.db_connect import schedule_db_connect
@@ -156,21 +157,22 @@ def get_schedule_by_room_query(room: RoomSchedule) -> list[dict[str, Any]]:
 
 
 def get_schedule_by_teacher_query(schedule: TeacherSchedule) -> list[dict[str, Any]]:
+    # Keep one row per distinct lesson/group membership. GROUP BY on slot alone
+    # merges unrelated lessons, and GROUP_CONCAT can truncate long group lists.
     query = """
-        SELECT 1c.disciplines.disc, GROUP_CONCAT(1c.groups.group),
-            1c.rooms.room, pair, pair_type, pair_date
-        FROM 1c.schedule
-        JOIN 1c.groups ON 1c.schedule.group_id = 1c.groups.group_id
-        JOIN 1c.disciplines ON 1c.disciplines.disc_id = 1c.schedule.disc_id
-        JOIN 1c.rooms ON 1c.schedule.room_id = 1c.rooms.room_id
-        JOIN 1c.buildings ON 1c.rooms.bui_id = 1c.buildings.bui_id
-        JOIN 1c.teachers ON 1c.teachers.teacher_id = 1c.schedule.teacher_id
-        WHERE pair_date BETWEEN %s AND %s
-          AND 1c.teachers.teacher LIKE %s
-          AND 1c.teachers.teacher LIKE %s
-          AND 1c.teachers.teacher LIKE %s
-        GROUP BY pair_date, pair
-        ORDER BY pair_date, pair ASC;
+        SELECT DISTINCT s.pair_date, s.pair, s.teacher_id, s.disc_id, s.room_id,
+            s.pair_type, d.disc, r.room, g.`group`
+        FROM `1c`.schedule AS s
+        JOIN `1c`.`groups` AS g ON s.group_id = g.group_id
+        JOIN `1c`.disciplines AS d ON d.disc_id = s.disc_id
+        JOIN `1c`.rooms AS r ON s.room_id = r.room_id
+        JOIN `1c`.buildings AS b ON r.bui_id = b.bui_id
+        JOIN `1c`.teachers AS t ON t.teacher_id = s.teacher_id
+        WHERE s.pair_date BETWEEN %s AND %s
+          AND t.teacher LIKE %s
+          AND t.teacher LIKE %s
+          AND t.teacher LIKE %s
+        ORDER BY s.pair_date, s.pair, s.teacher_id, s.disc_id, s.room_id, s.pair_type, g.`group`;
     """
 
     params = (
@@ -184,18 +186,19 @@ def get_schedule_by_teacher_query(schedule: TeacherSchedule) -> list[dict[str, A
     pairs = execute_query(schedule_db_connect, query, params)
 
     result = []
-    for pair in pairs:
-        groups = ", ".join(pair[1].split(","))
-        converted_pair_type = convert_pair_number(pair[3])
-        current_pair = {
-            "name": pair[0],
-            "room": pair[2],
-            "teacher": groups,
-            "starttime": converted_pair_type.start_date,
-            "endtime": converted_pair_type.end_date,
-            "pairtype": pair[4],
-            "date": pair[5],
-        }
-        result.append(current_pair)
-
+    for lesson, members in groupby(pairs, key=lambda row: row[:-1]):
+        date, number, _teacher_id, _discipline_id, _room_id, pair_type, name, room = lesson
+        times = convert_pair_number(number)
+        result.append(
+            {
+                "name": name,
+                "room": room,
+                # The mobile contract displays group names in the teacher field for this view.
+                "teacher": ", ".join(member[-1] for member in members if member[-1]),
+                "starttime": times.start_date,
+                "endtime": times.end_date,
+                "pairtype": pair_type,
+                "date": date,
+            }
+        )
     return result

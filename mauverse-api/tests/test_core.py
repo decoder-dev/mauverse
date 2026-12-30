@@ -911,6 +911,8 @@ class ReliabilityAndAbuseTests(unittest.TestCase):
     @patch("apps.database.queries.user_queries.execute_query")
     def test_get_subgroups_uses_exact_group_match(self, execute):
         execute.return_value = [
+            ("uid-unrelated", "ИС-21-1-2", "Информатика", "other-main"),
+            ("uid-sub", "ИС-21-1", "Информатика", "uid-main"),
             ("uid-main", "ИС-21", "Информатика", ""),
             ("uid-sub", "ИС-21-1", "Информатика", "uid-main"),
         ]
@@ -919,14 +921,27 @@ class ReliabilityAndAbuseTests(unittest.TestCase):
 
         execute.assert_called_once()
         query, params = execute.call_args[0][1], execute.call_args[0][2]
-        self.assertIn("groups.group = %s", query)
-        self.assertEqual(("ИС-21", "ИС-21-%"), params)
+        self.assertIn("g.`group` = %s", query)
+        self.assertIn("g.UID_mg IN", query)
+        self.assertNotIn("LIKE", query)
+        self.assertEqual(("ИС-21", "ИС-21"), params)
         self.assertEqual("uid-main", result["groupid"])
         self.assertEqual("Информатика", result["speciality"])
         self.assertEqual(
             [{"groupid": "uid-sub", "name": "ИС-21-1"}],
             result["subgroups"],
         )
+
+    @patch("apps.database.queries.user_queries.execute_query")
+    def test_get_subgroups_requires_a_unique_exact_group(self, execute):
+        for rows in (
+            [("uid-other", "ИС-21-1", "Информатика", "uid-missing")],
+            [("uid-a", "ИС-21", "Информатика", ""), ("uid-b", "ИС-21", "Информатика", "")],
+        ):
+            with self.subTest(rows=rows):
+                execute.return_value = rows
+                result = database_get_subgroups("ИС-21")
+                self.assertEqual({"error": "Группа не найдена", "subgroups": []}, result)
 
     @patch("apps.database.queries.user_queries.execute_query")
     def test_get_subgroups_rejects_empty_group(self, execute):

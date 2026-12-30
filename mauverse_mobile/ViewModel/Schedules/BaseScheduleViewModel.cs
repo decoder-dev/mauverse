@@ -9,6 +9,7 @@ using mau.Models;
 using mau.Utils;
 using mau.Utils.API.Interaface;
 using mau.Utils.Services.Interface;
+using mau.Utils.Services;
 using mau.ViewModel;
 
 using Microsoft.Extensions.Caching.Memory;
@@ -129,7 +130,7 @@ namespace mau.ViewModel.Schedules
             await context.Schedules.AddRangeAsync(schedules, cancellationToken);
             await context.SaveChangesAsync(cancellationToken);
             await transaction.CommitAsync(cancellationToken);
-            await MappingScheduleAsync(context, schedules, cancellationToken);
+            ScheduleList = await MappingScheduleAsync(context, schedules, cancellationToken);
             return ScheduleList;
         }
 
@@ -161,8 +162,7 @@ namespace mau.ViewModel.Schedules
             {
                 schedules = [.. await _scheduleRequests.GetSchedulesAsync(group_id: CurrentUser.GroupId, subgroup_id: CurrentUser.SubGroupId, cancellationToken)];
             }
-            await MappingScheduleAsync(_context, schedules, cancellationToken);
-            return ScheduleList;
+            return await MappingScheduleAsync(_context, schedules, cancellationToken);
         }
 
         public static async Task<List<ScheduleNote>> LoadSchedule(User currentUser,
@@ -175,7 +175,7 @@ namespace mau.ViewModel.Schedules
             {
                 using var context = new DbConnect();
                 var localSchedules = await context.Schedules.AsNoTracking().ToListAsync(cancellationToken);
-                await MappingScheduleAsync(context, localSchedules, cancellationToken);
+                ScheduleList = await MappingScheduleAsync(context, localSchedules, cancellationToken);
                 return ScheduleList;
             }
             if (currentUser.Role == UserRole.Teacher)
@@ -190,7 +190,7 @@ namespace mau.ViewModel.Schedules
             return await RefreshLocalScheduleAsync(schedules, cancellationToken);
         }
 
-        private static async Task MappingScheduleAsync(
+        private static async Task<List<ScheduleNote>> MappingScheduleAsync(
             DbConnect context,
             List<Schedule> localSchedules,
             CancellationToken cancellationToken)
@@ -217,16 +217,19 @@ namespace mau.ViewModel.Schedules
                 scheduleNote.HaveNote = scheduleIdsWithNotes.Contains(schedule.ExternalId);
                 mappedSchedules.Add(scheduleNote);
             }
-            ScheduleList = mappedSchedules;
+            cancellationToken.ThrowIfCancellationRequested();
+            return mappedSchedules;
         }
 
-        public async Task<List<ScheduleNote>> LoadSchedule(
-            string subgroupId,
+        protected async Task<List<ScheduleNote>> LoadGroupSchedule(
+            string parentGroupId,
+            ScheduleGroupOption selection,
+            IEnumerable<string> subgroupIds,
             CancellationToken cancellationToken = default)
         {
-            List<Schedule> schedules = [.. await _scheduleRequests.GetSchedulesAsync(group_id: CurrentUser.GroupId, subgroup_id: subgroupId, cancellationToken)];
-            await MappingScheduleAsync(_context, schedules, cancellationToken);
-            return ScheduleList;
+            var schedules = await GroupScheduleFilter.LoadAsync(
+                _scheduleRequests, parentGroupId, selection, subgroupIds, cancellationToken);
+            return await MappingScheduleAsync(_context, schedules, cancellationToken);
         }
 
         public static async Task<List<string>> LoadTeacherList(

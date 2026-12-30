@@ -54,19 +54,19 @@ runtime dependencies and require separate monitoring and incident policy.
 
 ## Android development
 
-Install .NET SDK `9.0.313`, JDK 17, Android SDK, and the MAUI Android workload.
+Install .NET SDK `10.0.301` (see `mauverse_mobile/global.json`), JDK 17, Android SDK, and the MAUI Android workload.
 
 ```powershell
 cd mauverse_mobile
 dotnet workload install maui-android --skip-manifest-update
 dotnet restore mau.csproj
-dotnet build mau.csproj --configuration Release --framework net9.0-android --no-restore
+dotnet build mau.csproj --configuration Release --framework net10.0-android --no-restore
 ```
 
 The API endpoint can be overridden without changing source:
 
 ```powershell
-dotnet build mau.csproj --configuration Release --framework net9.0-android `
+dotnet build mau.csproj --configuration Release --framework net10.0-android `
   -p:MauverseApiBaseUrl=https://example.edu/campus-api/
 ```
 

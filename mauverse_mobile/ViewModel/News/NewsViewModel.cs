@@ -7,6 +7,7 @@ using mau.Dialogs;
 using mau.DTOModels;
 using mau.Utils;
 using mau.Utils.API.Interaface;
+using mau.Utils.Services;
 using mau.Utils.Services.Interface;
 
 namespace mau.ViewModel.News
@@ -18,18 +19,11 @@ namespace mau.ViewModel.News
     }
     public partial class NewsViewModel : BaseViewModel
     {
-        private readonly IParserRequests _parserRequests;
         private readonly IAppNavigationService _navigation;
-        Task? _loadTask;
-        CancellationTokenSource? _loadCts;
-        RssData? _loadingFilter;
-        RssData? _loadedFilter;
+        private readonly RssFeedLoader _feedLoader;
 
         [ObservableProperty]
-        List<RssDTO> _news = [];
-
-        [ObservableProperty]
-        RssDTO? _selectedNews;
+        RssFeedState _feed = RssFeedState.Loading;
 
         [ObservableProperty]
         Buttons _selectedButton = new();
@@ -37,19 +31,12 @@ namespace mau.ViewModel.News
         [ObservableProperty]
         List<Buttons> _filterButtons = [];
 
-        [ObservableProperty]
-        string _emptyMessage = "Новостей в этой категории нет";
-
-        public bool IsLoading => CurrentState == States.Loading;
-        public bool HasContent => CurrentState == States.Success;
-        public bool IsEmpty => CurrentState == States.Empty;
-
         public NewsViewModel(
             DbConnect context,
             IParserRequests parserRequests,
             IAppNavigationService navigation) : base(context)
         {
-            _parserRequests = parserRequests;
+            _feedLoader = new RssFeedLoader(parserRequests.GetNewsAsync, state => Feed = state);
             _navigation = navigation;
             FilterButtons = LoadFilterData();
             SelectedButton = FilterButtons.First();
@@ -61,83 +48,8 @@ namespace mau.ViewModel.News
             await GetNewsDescription(news);
         }
 
-        [RelayCommand]
-        async Task FilterData()
-        {
-            await LoadNews(SelectedButton?.FilterType ?? RssData.Default);
-        }
-
-        [RelayCommand]
-        async Task LoadData()
-        {
-            await LoadNews(SelectedButton?.FilterType ?? RssData.Default);
-        }
-
-        async Task LoadNews(RssData filterType)
-        {
-            if (_loadedFilter == filterType)
-                return;
-
-            if (_loadTask is not null && _loadingFilter == filterType)
-            {
-                await _loadTask;
-                return;
-            }
-
-            var cancellationSource = new CancellationTokenSource();
-            var previousSource = Interlocked.Exchange(ref _loadCts, cancellationSource);
-            previousSource?.Cancel();
-            _loadingFilter = filterType;
-            var loadTask = LoadNewsCore(filterType, cancellationSource.Token);
-            _loadTask = loadTask;
-            try
-            {
-                await loadTask;
-            }
-            finally
-            {
-                if (ReferenceEquals(_loadTask, loadTask))
-                {
-                    _loadingFilter = null;
-                    _loadTask = null;
-                    Interlocked.CompareExchange(ref _loadCts, null, cancellationSource);
-                }
-
-                cancellationSource.Dispose();
-            }
-        }
-
-        async Task LoadNewsCore(RssData filterType, CancellationToken cancellationToken)
-        {
-            SetState(States.Loading);
-            try
-            {
-                News = [.. await _parserRequests.GetNewsAsync(filterType, cancellationToken)];
-                cancellationToken.ThrowIfCancellationRequested();
-                _loadedFilter = filterType;
-                EmptyMessage = "Новостей в этой категории нет";
-                SetState(News.Count == 0 ? States.Empty : States.Success);
-            }
-            catch (OperationCanceledException)
-            {
-            }
-            catch (Exception ex)
-            {
-                System.Diagnostics.Debug.WriteLine(ex);
-                News = [];
-                EmptyMessage = "Не удалось загрузить новости. Потяните вниз или откройте вкладку снова";
-                SetState(States.Empty);
-                await AppShell.DisplaySnackbarAsync("Не удалось загрузить новости");
-            }
-        }
-
-        void SetState(string state)
-        {
-            CurrentState = state;
-            OnPropertyChanged(nameof(IsLoading));
-            OnPropertyChanged(nameof(HasContent));
-            OnPropertyChanged(nameof(IsEmpty));
-        }
+        [RelayCommand(AllowConcurrentExecutions = true)]
+        Task LoadData() => _feedLoader.LoadAsync(SelectedButton?.FilterType ?? RssData.Default);
 
         async Task GetNewsDescription(RssDTO news)
         {
@@ -195,6 +107,6 @@ namespace mau.ViewModel.News
             return buttons;
         }
 
-        protected override void CancelPendingOperations() => _loadCts?.Cancel();
+        protected override void CancelPendingOperations() => _feedLoader.Cancel();
     }
 }

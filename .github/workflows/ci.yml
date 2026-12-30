@@ -5,6 +5,11 @@ on:
     branches: ["main"]
   pull_request:
   workflow_dispatch:
+    inputs:
+      create_release:
+        description: Publish a verified unsigned engineering release from main
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -17,6 +22,9 @@ env:
   DOTNET_CLI_TELEMETRY_OPTOUT: "1"
   DOTNET_NOLOGO: "1"
   PIP_DISABLE_PIP_VERSION_CHECK: "1"
+  # An ordinary push cannot publish. The merge commit subject must explicitly
+  # request the release; the publish job also verifies it against source versions.
+  RELEASE_REQUESTED: ${{ github.ref == 'refs/heads/main' && ((github.event_name == 'push' && startsWith(github.event.head_commit.message, 'Release MAUverse ')) || (github.event_name == 'workflow_dispatch' && inputs.create_release == true)) }}
 
 jobs:
   backend:
@@ -29,6 +37,8 @@ jobs:
     steps:
       - name: Check out sources
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Set up Python
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
@@ -48,6 +58,9 @@ jobs:
       - name: Run tests
         run: python -m unittest discover -s tests -v
 
+      - name: Test release artifact verifier
+        run: python -m unittest discover -s ../tools -p test_verify_engineering_release.py -v
+
       - name: Run Ruff
         run: ruff check .
 
@@ -61,6 +74,8 @@ jobs:
     steps:
       - name: Check out sources
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Build image
         run: docker build --pull --tag mauverce-api:ci mauverse-api
@@ -111,6 +126,8 @@ jobs:
     steps:
       - name: Check out sources
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Set up .NET SDK from global.json
         uses: actions/setup-dotnet@a98b56852c35b8e3190ac28c8c2271da59106c68 # v6.0.0
@@ -142,7 +159,36 @@ jobs:
           dotnet restore mau.csproj --runtime android-arm64
 
       - name: Run mobile unit tests
+        id: mobile_tests
         run: dotnet test ../mauverse_mobile.Tests/mauverse_mobile.Tests.csproj --configuration Release --no-restore --warnaserror
+
+      # Diagnostic only: a runner can observe the real public HTTPS chain, while
+      # the local development proxy may substitute its own certificate.
+      - name: Diagnose public TLS chain after mobile test failure
+        if: failure() && steps.mobile_tests.conclusion == 'failure'
+        continue-on-error: true
+        shell: bash
+        run: |
+          set -euo pipefail
+          tmp="$(mktemp -d)"
+          trap 'rm -rf "$tmp"' EXIT
+          if ! timeout 20 openssl s_client -connect app.mauniver.ru:443 \
+              -servername app.mauniver.ru -verify_hostname app.mauniver.ru \
+              -verify_return_error -CApath /etc/ssl/certs -showcerts \
+              </dev/null > "$tmp/chain.txt" 2>&1; then
+            echo "Could not obtain a verified HTTPS chain from app.mauniver.ru (diagnostic only)."
+            exit 0
+          fi
+          grep -F 'Verify return code: 0 (ok)' "$tmp/chain.txt"
+          awk -v dir="$tmp" '
+            /-----BEGIN CERTIFICATE-----/ { n++; path=dir "/cert-" n ".pem" }
+            path != "" { print > path }
+            /-----END CERTIFICATE-----/ { close(path); path="" }
+          ' "$tmp/chain.txt"
+          shopt -s nullglob
+          for cert in "$tmp"/cert-*.pem; do
+            openssl x509 -in "$cert" -noout -subject -issuer -dates -fingerprint -sha256
+          done
 
       - name: Build Release configuration
         run: >-
@@ -177,15 +223,41 @@ jobs:
           retention-days: 14
           compression-level: 0
 
+      - name: Stage unsigned AAB for requested release
+        if: env.RELEASE_REQUESTED == 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          mapfile -t bundles < <(find bin/Release/net10.0-android -type f \
+            -name '*.aab' ! -name '*-Signed.aab' -print | sort)
+          test "${#bundles[@]}" -eq 1
+          mkdir -p release-artifact
+          cp "${bundles[0]}" release-artifact/mauverse-android-arm64-unsigned.aab
+          (
+            cd release-artifact
+            sha256sum mauverse-android-arm64-unsigned.aab > checksums.txt
+            printf 'commit=%s\n' "$GITHUB_SHA" > build-metadata.txt
+          )
+
+      - name: Upload requested Android engineering release artifact
+        if: env.RELEASE_REQUESTED == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: mauverse-android-engineering-release
+          path: mauverse_mobile/release-artifact
+          if-no-files-found: error
+          retention-days: 14
+          compression-level: 0
+
   ios-release-unsigned:
     name: Native SwiftUI iPhone Release (unsigned)
     runs-on: macos-26
     timeout-minutes: 35
-    env:
-      MAUVERSE_SCHEDULE_TOKEN: ${{ secrets.MAUVERSE_SCHEDULE_TOKEN }}
     steps:
       - name: Check out sources
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Select Xcode 26.5
         shell: bash
@@ -194,6 +266,9 @@ jobs:
           developer_dir="/Applications/Xcode_26.5.app/Contents/Developer"
           test -d "$developer_dir"
           sudo xcode-select --switch "$developer_dir"
+
+      - name: Run native schedule regression tests
+        run: swift test --package-path MauverseIOS
 
       - name: Install project generator
         run: brew install xcodegen
@@ -213,9 +288,21 @@ jobs:
 
       - name: Build native iPhone application without signing
         shell: bash
+        env:
+          # PRs (including forks) must compile without access to a production
+          # token. Preserve the existing trusted-main artifact behavior.
+          MAUVERSE_SCHEDULE_TOKEN: ${{ github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && secrets.MAUVERSE_SCHEDULE_TOKEN || '' }}
         run: |
           set -euo pipefail
-          test -n "$MAUVERSE_SCHEDULE_TOKEN"
+          # The documented schedule-only token is intentionally bundled on trusted
+          # main. A public release must not silently ship a CI-only placeholder.
+          # Never display its value in logs.
+          if [[ "$RELEASE_REQUESTED" == "true" ]] && \
+              [[ -z "$MAUVERSE_SCHEDULE_TOKEN" || "$MAUVERSE_SCHEDULE_TOKEN" == "mauverse-ci-placeholder" ]]; then
+            echo "::error::Public release requires the configured public-schedule-only token."
+            exit 1
+          fi
+          MAUVERSE_SCHEDULE_TOKEN="${MAUVERSE_SCHEDULE_TOKEN:-mauverse-ci-placeholder}"
           xcodebuild \
             -project MauverseIOS/MAUverse.xcodeproj \
             -scheme MAUverse \
@@ -288,3 +375,67 @@ jobs:
           if-no-files-found: error
           retention-days: 14
           compression-level: 0
+
+
+  publish-engineering-release:
+    name: Publish verified unsigned engineering release
+    needs: [backend, api-image, android-release, ios-release-unsigned]
+    if: >-
+      github.ref == 'refs/heads/main' &&
+      ((github.event_name == 'push' && startsWith(github.event.head_commit.message, 'Release MAUverse ')) ||
+       (github.event_name == 'workflow_dispatch' && inputs.create_release == true))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - name: Check out exact release source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Download Android artifact from this run
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: mauverse-android-engineering-release
+          path: release/android
+
+      - name: Download iPhone artifact from this run
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: mauverse-native-ios-arm64-release-unsigned
+          path: release/ios
+
+      - name: Verify the exact commit, version, package and checksums
+        id: verified
+        shell: bash
+        run: python3 tools/verify_engineering_release.py release >> "$GITHUB_OUTPUT"
+
+      - name: Publish immutable engineering release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.verified.outputs.version }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          tag="v$VERSION"
+          # Do not publish if main advanced after the selected release run started.
+          remote_main="$(git ls-remote origin refs/heads/main | cut -f1)"
+          test "$remote_main" = "$GITHUB_SHA"
+          refs="$(git ls-remote --tags origin "refs/tags/$tag" "refs/tags/$tag^{}")"
+          tag_commit="$(awk -v ref="refs/tags/$tag" '$2 == ref {direct=$1} $2 == ref "^{}" {peeled=$1} END {print (peeled ? peeled : direct)}' <<< "$refs")"
+          if [[ -n "$tag_commit" && "$tag_commit" != "$GITHUB_SHA" ]]; then
+            echo "::error::Tag $tag already points to a different commit."
+            exit 1
+          fi
+          if gh release view "$tag" >/dev/null 2>&1; then
+            echo "Release $tag already exists; preserving its assets and metadata."
+            exit 0
+          fi
+          gh release create "$tag" \
+            release/mauverse-android-arm64-unsigned.aab \
+            release/mauverse-native-ios-arm64-unsigned.ipa \
+            release/release-checksums.txt \
+            release/build-metadata.txt \
+            --target "$GITHUB_SHA" --title "MAUverse $VERSION (unsigned)" \
+            --notes-file "docs/RELEASE_$VERSION.md" --prerelease --latest=false

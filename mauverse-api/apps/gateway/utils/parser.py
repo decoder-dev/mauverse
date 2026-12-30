@@ -1,12 +1,17 @@
 import enum
 import html
 import re
+from codecs import BOM_UTF8, BOM_UTF16_BE, BOM_UTF16_LE, BOM_UTF32_BE, BOM_UTF32_LE
+from collections.abc import Iterator
+from email.message import Message
+from itertools import islice
 from typing import Any
 from urllib.parse import quote
 
 from babel.dates import format_date
 from bs4 import BeautifulSoup
 from dateutil import parser as date_parser
+from lxml import etree
 
 from apps.database.settings import parser_config
 from apps.gateway.errors import UpstreamResponseError
@@ -241,6 +246,31 @@ def _clean_rss_text(value: str) -> str:
     return text.replace("\n", "")
 
 
+def _rss_items(raw: bytes, header: str) -> Iterator[etree._Element]:
+    # requests.text can assume Latin-1 for text/xml even when the XML bytes
+    # declare UTF-8 or Windows-1251. A BOM wins; otherwise honor an explicit
+    # HTTP charset, or let the XML parser read the declaration.
+    content_type = Message()
+    content_type["Content-Type"] = header
+    charset = content_type.get_content_charset()
+    if raw.startswith((BOM_UTF8, BOM_UTF16_BE, BOM_UTF16_LE, BOM_UTF32_BE, BOM_UTF32_LE)):
+        charset = None
+    try:
+        parser = etree.XMLParser(encoding=charset, no_network=True, resolve_entities=False)
+        root = etree.fromstring(raw, parser=parser)
+    except (etree.XMLSyntaxError, LookupError, ValueError) as exc:
+        raise UpstreamResponseError("News feed is not readable XML") from exc
+
+    channel = root.find("{*}channel")
+    if channel is None:
+        raise UpstreamResponseError("News feed contains no RSS channel")
+    if etree.QName(root).localname == "rss":
+        return channel.iterfind("{*}item")
+    if root.tag == "{http://www.w3.org/1999/02/22-rdf-syntax-ns#}RDF":
+        return root.iterfind("{*}item")
+    raise UpstreamResponseError("News feed is not RSS")
+
+
 class RssParser:
     def __init__(self) -> None:
         self.base_url = parser_config.MAIN_URL
@@ -256,31 +286,28 @@ class RssParser:
         )
         response.raise_for_status()
 
-        document = BeautifulSoup(response.text, features="xml")
+        items = _rss_items(response.content, response.headers.get("Content-Type", ""))
         result: list[dict[str, Any]] = []
-        for item in document.find_all("item")[:100]:
-            image = item.find("enclosure")
-            title_node = item.find("title")
-            link_node = item.find("link")
-            description_node = item.find("description")
-            date_node = item.find("pubDate")
-            if any(node is None for node in (title_node, link_node, description_node, date_node)):
+        for item in islice(items, 100):
+            title = item.find("{*}title")
+            link = item.find("{*}link")
+            description = item.find("{*}description")
+            published = item.findtext("{*}pubDate") or item.findtext("{*}date")
+            if title is None or link is None or description is None or not published:
                 continue
-
-            title = _clean_rss_text(title_node.text)
-            description = _clean_rss_text(description_node.text)
             try:
-                local_date = date_parser.parse(date_node.text)
+                local_date = date_parser.parse(published)
             except (OverflowError, ValueError):
                 continue
 
+            image = item.find("{*}enclosure")
             result.append(
                 {
-                    "title": title,
-                    "link": link_node.text,
-                    "description": description,
+                    "title": _clean_rss_text("".join(title.itertext())),
+                    "link": "".join(link.itertext()).strip(),
+                    "description": _clean_rss_text("".join(description.itertext())),
                     "publish": format_date(local_date, "d LLL", locale="ru"),
-                    "image": image.get("url") if image else "placeholder.png",
+                    "image": (image.get("url") if image is not None else None) or "placeholder.png",
                 }
             )
         return result
