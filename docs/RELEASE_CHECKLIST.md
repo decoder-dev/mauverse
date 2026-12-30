@@ -10,7 +10,7 @@ unchecked release gate is not implicitly waived.
 - [ ] Dependency update alerts have no unaccepted critical findings.
 - [ ] `.env`, signing keys, tokens, passwords, and personal data are absent from source and artifacts.
 - [ ] Production API URL and TLS ownership are approved.
-- [ ] API serves its complete TLS chain; the bundled R13 compatibility anchor is rotated or removed before 2027-03-12.
+- [ ] API serves its complete TLS chain; the domain-scoped YR2 compatibility anchor matches the live chain and is rotated or removed at least 90 days before its 2028-09-02 expiry.
 - [ ] Privacy text, form recipients, retention, and incident owners are approved.
 
 ## Android artifact

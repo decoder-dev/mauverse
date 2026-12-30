@@ -17,6 +17,7 @@ production release.
   stale-response prevention.
 - Fixed API handling of simultaneous lessons, exact parent UID subgroup
   membership, RSS decoding and upstream failure handling.
+- Rotated the Android domain-scoped compatibility intermediate from retired R13 to the verified Let’s Encrypt YR2 served by the university API. HTTPS-only and hostname restrictions are unchanged.
 - Extended regression tests and CI verification on both platforms.
 
 ## Artifacts

@@ -65,8 +65,10 @@
     <None Include="..\mauverse_mobile\Platforms\Android\Resources\raw\isrg_root_x1.pem"
           Link="Tls\isrg_root_x1.pem"
           CopyToOutputDirectory="PreserveNewest" />
-    <None Include="..\mauverse_mobile\Platforms\Android\Resources\raw\lets_encrypt_r13.pem"
-          Link="Tls\lets_encrypt_r13.pem"
+    <None Include="..\mauverse_mobile\Platforms\Android\Resources\raw\lets_encrypt_yr2.pem"
+          Link="Tls\lets_encrypt_yr2.pem"
+          CopyToOutputDirectory="PreserveNewest" />
+    <None Update="Tls\root_yr_by_x1.pem"
           CopyToOutputDirectory="PreserveNewest" />
     <None Include="..\mauverse_mobile\Platforms\Android\Resources\xml\network_security_config.xml"
           Link="Tls\network_security_config.xml"

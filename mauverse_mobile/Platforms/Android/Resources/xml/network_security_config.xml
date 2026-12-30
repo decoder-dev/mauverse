@@ -5,7 +5,7 @@
     <trust-anchors>
       <certificates src="system" />
       <certificates src="@raw/isrg_root_x1" />
-      <certificates src="@raw/lets_encrypt_r13" />
+      <certificates src="@raw/lets_encrypt_yr2" />
     </trust-anchors>
   </domain-config>
 </network-security-config>
